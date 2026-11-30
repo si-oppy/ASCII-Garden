@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ASCII Garden settings</title>
+<style>
+  :root { --bg: #020c0f; --fg: #8fd3c4; --dim: #3a7a78; --hi: #e6f5ee; --warn: #f0a060; --sel: #8fd3c4; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; user-select: none;
+    font: 13px/18px "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace; }
+  body { display: flex; flex-direction: column; border: 1px solid var(--dim); box-sizing: border-box; -webkit-app-region: no-drag; }
+  #top, #foot { white-space: pre; padding: 0 10px; flex: none; }
+  #top { -webkit-app-region: drag; padding-top: 6px; }
+  #list { flex: 1; overflow-y: auto; padding: 0 10px; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); }
+  #list::-webkit-scrollbar { width: 6px; } #list::-webkit-scrollbar-thumb { background: var(--dim); }
+  .row { white-space: pre; cursor: default; width: 70ch; }
+  .row.sel { background: var(--sel); color: var(--bg); }
+  .row.sel .v, .row.sel .d, .row.sel .w { color: var(--bg); }
+  .row.head { color: var(--dim); }
+  .v { color: var(--hi); } .d { color: var(--dim); } .w { color: var(--warn); }
+  .btn { cursor: pointer; } .btn:hover { color: var(--hi); }
+  .cur { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
+  #foot { padding-bottom: 6px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<div id="list"></div>
+<div id="foot"></div>
+<script src="js/keys.js"></script>
+<script src="js/menu.js"></script>
+</body>
+</html>

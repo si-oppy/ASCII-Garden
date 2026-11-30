@@ -19,7 +19,8 @@
     host.onWorld((w) => renderer.setWorld(w));
     host.onSnap((s) => renderer.pushSnap(s, now()));
     host.onUi((s) => ui && ui.apply(s));
-    ui = PondUI.createUI({ renderer, canvas, cmd: host.cmd, shareUi: host.shareUi, interactive, electron: true, onDone: host.done });
+    ui = PondUI.createUI({ renderer, canvas, cmd: host.cmd, shareUi: host.shareUi, interactive, electron: true, onDone: host.done, openMenu: host.openMenu });
+    if (host.onKeys) host.onKeys((k) => ui.setKeys(k));
     ui.setVisible(interactive());
     window.addEventListener('resize', () => { view = { ...view, w: innerWidth, h: innerHeight }; renderer.setView(view); });
     host.ready();

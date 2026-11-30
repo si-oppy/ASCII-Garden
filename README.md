@@ -102,8 +102,12 @@ import `web/index.html`. Or just open `web/index.html` in a browser.
 
 ## Usage
 
-The pond sits behind your desktop icons. Press **Alt+X** (or click the tray icon) to bring it to the
-front and interact; press **Esc** to send it back. The tray menu also has pause, time of day and quit.
+The pond sits behind your desktop icons, and the app lives in the **system tray**.
+
+- **Click the tray icon** (or press **Alt+X**) to open the settings menu: a terminal-style panel with every
+  pond setting, pause, feed, start-with-system, reset, and all hotkeys. Use the arrow keys, Enter and Esc, or the mouse.
+- **Interact with pond** (from the menu, or **Alt+Shift+X**) brings the pond to the front with a toolbar;
+  **Esc** sends it back.
 
 | Key | Tool | What it does |
 |---|---|---|
@@ -114,7 +118,11 @@ front and interact; press **Esc** to send it back. The tray menu also has pause,
 | `5` | Wildlife | Pick an animal, click to release it |
 | `6` | Inspect | Click a fish or animal to rename, edit or release it |
 | `7` | Remove | Click a plant, fish or animal |
-| `S` / `?` | | Settings / help |
+| `S` / `?` / `H` | | Settings / help / hide toolbar |
+
+**Every hotkey can be rebound** in the settings menu: select one, press Enter, then press the new combo
+(Del clears it). Global hotkeys (open menu, interact, pause, feed, cycle time of day) work anywhere;
+the tool keys work inside the pond.
 
 Leave the cursor still and curious fish will swim over.
 

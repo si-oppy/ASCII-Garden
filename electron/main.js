@@ -7,15 +7,29 @@ const path = require('path');
 const fs = require('fs');
 const { createSim } = require('../web/js/sim.js');
 const winWallpaper = require('./winwallpaper.js');
+const Keys = require('../web/js/keys.js');
+const icon = require('./icon.js');
 
-const HOTKEY = 'Alt+X';
-const HOTKEY_FALLBACK = 'CommandOrControl+Alt+P'; // used only if another app already owns Alt+X
 const STATE_FILE = path.join(app.getPath('userData'), 'pond.json');
+const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 const START_INTERACT = process.argv.includes('--interact');
 
 let sim, tray, windows = [], mode = START_INTERACT ? 'interact' : 'wallpaper', paused = false;
 let uiState = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null };
-let saveTimer = null;
+let saveTimer = null, menuWin = null, capturing = false, failedKeys = [];
+let config = loadConfig();
+
+function loadConfig() {
+  const d = Keys.defaults();
+  try {
+    const c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    for (const scope of ['global', 'local']) for (const k of Object.keys(d[scope])) if (c.hotkeys && c.hotkeys[scope] && typeof c.hotkeys[scope][k] === 'string') d[scope][k] = c.hotkeys[scope][k];
+  } catch (e) { /* first run */ }
+  return { hotkeys: d };
+}
+function saveConfig() {
+  try { fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true }); fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2)); } catch (e) { console.error('config save failed', e); }
+}
 
 // `electron . --quit` asks a running instance to save and exit (used by run.bat before updating)
 const QUIT_REQUEST = process.argv.includes('--quit');
@@ -23,7 +37,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock || QUIT_REQUEST) app.quit();
 app.on('second-instance', (_e, argv) => {
   if (argv.includes('--quit')) app.quit();
-  else setMode(mode === 'wallpaper' ? 'interact' : 'wallpaper');
+  else showMenu();
 });
 
 // ASCII_GARDEN_DISPLAYS="x,y,w,h;x,y,w,h" fakes a monitor layout (development / testing).
@@ -108,41 +122,72 @@ function onDisplaysChanged() {
   displayTimer = setTimeout(() => { sim.setRects(displayRects()); createWindows(); }, 600);
 }
 
-// ------------------------------------------------------------------ tray
-function trayIcon() {
-  const W = 16, buf = Buffer.alloc(W * W * 4);
-  const art = [
-    '................', '................', '................', '.....####.......', '...#######....##', '..#########..###',
-    '.##.#####WW#####', '.##########W####', '.########WWW####', '..#########..###', '...#######....##', '.....####.......',
-    '................', '................', '................', '................'];
-  art.forEach((row, y) => [...row].forEach((c, x) => {
-    const o = (y * W + x) * 4; // BGRA
-    if (c === '#') { buf[o] = 40; buf[o + 1] = 120; buf[o + 2] = 245; buf[o + 3] = 255; }
-    else if (c === 'W') { buf[o] = 235; buf[o + 1] = 240; buf[o + 2] = 245; buf[o + 3] = 255; }
-  }));
-  return nativeImage.createFromBitmap(buf, { width: W, height: W });
+// ------------------------------------------------------------------ tray & settings menu
+function buildTray() {
+  if (!tray) {
+    tray = new Tray(icon.nativeIcon(nativeImage, 16));
+    tray.setToolTip('ASCII Garden - click for settings');
+    tray.on('click', () => toggleMenu());
+    tray.on('right-click', () => tray.popUpContextMenu(Menu.buildFromTemplate([
+      { label: 'Settings...', click: () => showMenu() },
+      { label: mode === 'interact' ? 'Return to wallpaper' : 'Interact with pond', click: () => toggleInteract() },
+      { label: 'Pause animation', type: 'checkbox', checked: paused, click: () => togglePause() },
+      { type: 'separator' },
+      { label: 'Quit ASCII Garden', click: () => app.quit() },
+    ])));
+  }
 }
 
-function buildTray() {
-  if (!tray) { tray = new Tray(trayIcon()); tray.setToolTip('ASCII Garden'); tray.on('click', () => setMode(mode === 'wallpaper' ? 'interact' : 'wallpaper')); }
-  const theme = sim.settings.theme;
-  const setTheme = (t) => () => { sim.command({ type: 'settings', patch: { theme: t } }); buildTray(); };
-  const menu = Menu.buildFromTemplate([
-    { label: 'Interact with pond', type: 'checkbox', checked: mode === 'interact', accelerator: HOTKEY, click: () => setMode(mode === 'wallpaper' ? 'interact' : 'wallpaper') },
-    { label: 'Pause animation', type: 'checkbox', checked: paused, click: (i) => { paused = i.checked; } },
-    { label: 'Time of day', submenu: [
-      { label: 'Auto (follow clock)', type: 'radio', checked: theme === 'auto', click: setTheme('auto') },
-      { label: 'Day', type: 'radio', checked: theme === 'day', click: setTheme('day') },
-      { label: 'Dusk', type: 'radio', checked: theme === 'dusk', click: setTheme('dusk') },
-      { label: 'Night', type: 'radio', checked: theme === 'night', click: setTheme('night') }] },
-    { label: 'Feed the fish', click: () => { const r = displayRects()[0]; sim.command({ type: 'feed', x: r.x + r.w / 2, y: r.y + r.h / 2, count: 10 }); } },
-    ...(process.platform === 'linux' ? [] : [{ label: 'Start with system', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin,
-      click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked }) }]),
-    { type: 'separator' },
-    { label: 'Quit ASCII Garden', click: () => app.quit() },
-  ]);
-  tray.setContextMenu(menu);
+function menuState() {
+  const snap = sim.snapshot(), w = sim.worldInfo();
+  return {
+    settings: { ...sim.settings }, hotkeys: config.hotkeys, failed: failedKeys, mode, paused, version: app.getVersion(), platform: process.platform,
+    login: process.platform === 'linux' ? false : app.getLoginItemSettings().openAtLogin,
+    stats: { fish: w.fish.length, plants: w.plants.length, animals: snap.crit.length / 11 },
+  };
 }
+function pushMenuState() { if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) menuWin.webContents.send('menu:state', menuState()); }
+
+function createMenu() {
+  menuWin = new BrowserWindow({
+    width: 660, height: 640, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#020c0f', title: 'ASCII Garden settings', icon: icon.nativeIcon(nativeImage, 32),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  menuWin.loadFile(path.join(__dirname, '..', 'web', 'menu.html'));
+  menuWin.on('blur', () => { if (!capturing && menuWin && !menuWin.webContents.isDevToolsOpened()) menuWin.hide(); });
+  menuWin.on('closed', () => { menuWin = null; });
+}
+function showMenu() {
+  if (!menuWin) createMenu();
+  const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea, [w, h] = menuWin.getSize();
+  menuWin.setPosition(Math.round(wa.x + (wa.width - w) / 2), Math.round(wa.y + (wa.height - h) / 2));
+  menuWin.setAlwaysOnTop(true, 'screen-saver');
+  menuWin.show(); menuWin.moveTop(); menuWin.focus();
+  menuWin.webContents.send('menu:show');
+  pushMenuState();
+}
+function toggleMenu() { if (menuWin && menuWin.isVisible()) menuWin.hide(); else showMenu(); }
+
+// ------------------------------------------------------------------ hotkeys & actions
+function toggleInteract() { setMode(mode === 'wallpaper' ? 'interact' : 'wallpaper'); pushMenuState(); }
+function togglePause() { paused = !paused; pushMenuState(); }
+function feedCentre() { const r = getDisplays().find((d) => d.id === primaryId()).bounds; sim.command({ type: 'feed', x: r.x + r.width / 2, y: r.y + r.height / 2, count: 10 }); }
+function cycleTheme() { const T = ['auto', 'day', 'dusk', 'night']; sim.command({ type: 'settings', patch: { theme: T[(T.indexOf(sim.settings.theme) + 1) % T.length] } }); }
+const GLOBAL_ACTIONS = { menu: toggleMenu, interact: toggleInteract, pause: togglePause, feed: feedCentre, theme: cycleTheme };
+
+function registerGlobals() {
+  globalShortcut.unregisterAll();
+  failedKeys = [];
+  if (capturing) return;
+  for (const [id, combo] of Object.entries(config.hotkeys.global)) {
+    if (!combo || !GLOBAL_ACTIONS[id]) continue;
+    let ok = false;
+    try { ok = globalShortcut.register(combo, GLOBAL_ACTIONS[id]); } catch (e) { ok = false; }
+    if (!ok) failedKeys.push(id);
+  }
+}
+function sendKeys(target) { (target ? [target] : windows.map((w) => w.webContents)).forEach((wc) => { if (wc && !wc.isDestroyed()) wc.send('pond:keys', config.hotkeys.local); }); }
 
 // ------------------------------------------------------------------ simulation loop
 function startLoop() {
@@ -153,7 +198,7 @@ function startLoop() {
     acc += Math.min(0.25, Number(now - last) / 1e9); last = now;
     if (paused) { acc = 0; return; }
     while (acc >= DT) { sim.step(DT); acc -= DT; }
-    if (sim.version !== lastVersion) { lastVersion = sim.version; broadcast('pond:world', sim.worldInfo()); scheduleSave(); }
+    if (sim.version !== lastVersion) { lastVersion = sim.version; broadcast('pond:world', sim.worldInfo()); scheduleSave(); pushMenuState(); }
     broadcast('pond:snap', sim.snapshot());
     if (sim.time - lastSaveT > 60) { lastSaveT = sim.time; saveState(); }
   }, 1000 / 60);
@@ -161,7 +206,35 @@ function startLoop() {
 
 // ------------------------------------------------------------------ ipc
 const TOOLS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove'];
-ipcMain.on('pond:ready', (e) => { e.sender.send('pond:world', sim.worldInfo()); e.sender.send('pond:ui', uiState); });
+ipcMain.on('pond:ready', (e) => { e.sender.send('pond:world', sim.worldInfo()); e.sender.send('pond:ui', uiState); sendKeys(e.sender); });
+ipcMain.on('pond:openMenu', () => showMenu());
+// settings menu
+ipcMain.on('menu:ready', (e) => e.sender.send('menu:state', menuState()));
+ipcMain.on('menu:close', () => menuWin && menuWin.hide());
+ipcMain.on('menu:set', (_e, patch) => sim.command({ type: 'settings', patch }));
+ipcMain.on('menu:capture', (_e, on) => { capturing = !!on; registerGlobals(); });
+ipcMain.on('menu:action', (_e, id) => {
+  if (id === 'interact') { if (menuWin) menuWin.hide(); toggleInteract(); }
+  else if (id === 'paused') togglePause();
+  else if (id === 'feed') feedCentre();
+  else if (id === 'login' && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !app.getLoginItemSettings().openAtLogin });
+  else if (id === 'clearPlants') sim.command({ type: 'clearPlants' });
+  else if (id === 'reset') sim.command({ type: 'reset' });
+  else if (id === 'resetKeys') { config.hotkeys = Keys.defaults(); saveConfig(); registerGlobals(); sendKeys(); }
+  else if (id === 'quit') app.quit();
+  pushMenuState();
+});
+ipcMain.handle('menu:hotkey', (_e, scope, id, combo) => {
+  if (!['global', 'local'].includes(scope) || !(id in config.hotkeys[scope]) || typeof combo !== 'string') return { error: 'invalid hotkey' };
+  if (combo) { // one action per combo within a scope
+    for (const k of Object.keys(config.hotkeys[scope])) if (k !== id && config.hotkeys[scope][k] === combo) config.hotkeys[scope][k] = '';
+  }
+  config.hotkeys[scope][id] = combo;
+  saveConfig();
+  if (scope === 'global') registerGlobals(); else sendKeys();
+  pushMenuState();
+  return scope === 'global' && failedKeys.includes(id) ? { error: combo + ' is already used by another app' } : { ok: true };
+});
 ipcMain.on('pond:cmd', (_e, c) => sim.command(c));
 ipcMain.on('pond:done', () => setMode('wallpaper'));
 ipcMain.on('pond:ui', (_e, p) => {
@@ -181,13 +254,12 @@ app.whenReady().then(() => {
   startLoop();
   createWindows();
   buildTray();
-  const toggle = () => setMode(mode === 'wallpaper' ? 'interact' : 'wallpaper');
-  if (!globalShortcut.register(HOTKEY, toggle)) {
-    console.warn(`[ascii-garden] ${HOTKEY} is taken by another app, using ${HOTKEY_FALLBACK}`);
-    globalShortcut.register(HOTKEY_FALLBACK, toggle);
-  }
+  registerGlobals();
+  setInterval(pushMenuState, 1000);
+  if (process.env.ASCII_GARDEN_CAPTURE) setTimeout(() => { showMenu(); capturing = true; }, 3000); // keep it open for the capture
   if (process.env.ASCII_GARDEN_CAPTURE) setTimeout(async () => { // test hook: screenshot every window, then quit
     for (const [i, w] of windows.entries()) fs.writeFileSync(path.join(process.env.ASCII_GARDEN_CAPTURE, `win${i}.png`), (await w.webContents.capturePage()).toPNG());
+    if (menuWin) fs.writeFileSync(path.join(process.env.ASCII_GARDEN_CAPTURE, 'menu.png'), (await menuWin.webContents.capturePage()).toPNG());
     app.quit();
   }, 5000);
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, onDisplaysChanged);

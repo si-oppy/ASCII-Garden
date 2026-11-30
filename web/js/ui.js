@@ -4,11 +4,24 @@
   const S = root.PondSpecies;
   const $ = (s) => document.querySelector(s);
 
+  const K = root.PondKeys, TOOL_IDS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove'];
+  const TOOL_NAMES = { feed: 'Feed', touch: 'Touch', plant: 'Plant', fish: 'Fish', wild: 'Wildlife', select: 'Inspect', remove: 'Remove' };
+
   function createUI(o) {
     // o: { renderer, canvas, cmd(c), shareUi(patch), interactive, electron, onDone() }
     const r = o.renderer, ui = $('#ui'), panel = $('#panel'), status = $('#status');
     let state = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null };
-    let panelName = null, hideTimer = 0, statusTimer = 0;
+    let panelName = null, hideTimer = 0, statusTimer = 0, keys = K.defaults().local;
+    const kp = (id) => K.pretty(keys[id]);
+    function setKeys(map) {
+      keys = { ...K.defaults().local, ...map };
+      document.querySelectorAll('#toolbar [data-tool]').forEach((b) => { b.textContent = (keys[b.dataset.tool] ? `[${kp(b.dataset.tool)}] ` : '') + TOOL_NAMES[b.dataset.tool]; });
+      const sb = document.querySelector('#toolbar [data-panel="settings"]'); if (sb) sb.textContent = keys.settings ? `[${kp('settings')}] Settings` : 'Settings';
+      const hb = document.querySelector('#toolbar [data-panel="help"]'); if (hb) hb.textContent = keys.help ? `[${kp('help')}] Help` : 'Help';
+      const db = document.getElementById('done'); if (db) db.textContent = keys.back ? `[${kp('back')}] Done` : 'Done';
+      if (panelName === 'help') renderPanel();
+    }
+    function openSettings() { if (o.electron && o.openMenu) o.openMenu(); else openPanel('settings'); }
 
     function flash(msg) {
       status.textContent = msg; status.classList.add('show');
@@ -146,15 +159,15 @@
       } else if (panelName === 'help') {
         h.textContent = 'ASCII Garden';
         panel.insertAdjacentHTML('beforeend', `<div>
-          <div><kbd>1</kbd> Feed - click/drag to sprinkle food; hungry fish come to the surface.</div>
-          <div><kbd>2</kbd> Touch - tap to startle fish, drag to draw ripples.</div>
-          <div><kbd>3</kbd> Plant - choose a species, click/drag to plant. Marginal plants hug the banks.</div>
-          <div><kbd>4</kbd> Fish - choose a variety and click to release it.</div>
-          <div><kbd>5</kbd> Wildlife - release turtles, frogs, water striders, whirligigs, dragonflies, snails, tadpoles.</div>
-          <div><kbd>6</kbd> Inspect - click a fish or animal to rename it, resize it or release it.</div>
-          <div><kbd>7</kbd> Remove - click a plant, fish or animal.</div>
+          <div><kbd>${kp('feed')}</kbd> Feed - click/drag to sprinkle food; hungry fish come to the surface.</div>
+          <div><kbd>${kp('touch')}</kbd> Touch - tap to startle fish, drag to draw ripples.</div>
+          <div><kbd>${kp('plant')}</kbd> Plant - choose a species, click/drag to plant. Marginal plants hug the banks.</div>
+          <div><kbd>${kp('fish')}</kbd> Fish - choose a variety and click to release it.</div>
+          <div><kbd>${kp('wild')}</kbd> Wildlife - release turtles, frogs, water striders, whirligigs, dragonflies, snails, tadpoles.</div>
+          <div><kbd>${kp('select')}</kbd> Inspect - click a fish or animal to rename it, resize it or release it.</div>
+          <div><kbd>${kp('remove')}</kbd> Remove - click a plant, fish or animal.</div>
           <div class="muted">Frogs croak more at night and snap up dragonflies, turtles bask on stones, fish hunt striders. Feed the fish well and they breed.</div>
-          <div class="muted" style="margin-top:6px">Rest the cursor and curious fish will swim over. ${o.electron ? 'Toggle interact mode from the tray icon or <kbd>Alt+X</kbd>; <kbd>Esc</kbd> returns to wallpaper.' : '<kbd>H</kbd> hides the toolbar.'}</div>
+          <div class="muted" style="margin-top:6px">Rest the cursor and curious fish will swim over. ${o.electron ? 'Click the tray icon for settings and hotkeys. <kbd>' + kp('back') + '</kbd> returns to wallpaper.' : '<kbd>' + kp('hide') + '</kbd> hides the toolbar.'}</div>
         </div>`);
       }
     }
@@ -167,7 +180,7 @@
       else if (t === 'select') { panelName = 'inspect'; renderPanel(); }
       else if (panelName === 'plant' || panelName === 'fish' || panelName === 'wild' || panelName === 'inspect') openPanel(null);
     }));
-    document.querySelectorAll('#toolbar [data-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.panel)));
+    document.querySelectorAll('#toolbar [data-panel]').forEach((b) => b.addEventListener('click', () => (b.dataset.panel === 'settings' ? openSettings() : openPanel(b.dataset.panel))));
     if (o.electron) { $('#done').classList.remove('hidden'); $('#done').onclick = () => o.onDone && o.onDone(); }
 
     // pointer interaction on the pond
@@ -215,13 +228,16 @@
     void ptrTimer;
 
     window.addEventListener('keydown', (e) => {
-      if (!o.interactive() || e.target.tagName === 'INPUT') return;
-      const tools = { 1: 'feed', 2: 'touch', 3: 'plant', 4: 'fish', 5: 'wild', 6: 'select', 7: 'remove' };
-      if (tools[e.key]) document.querySelector(`#toolbar [data-tool="${tools[e.key]}"]`).click();
-      else if (e.key === 's' || e.key === 'S') openPanel('settings');
-      else if (e.key === '?') openPanel('help');
-      else if (e.key === 'h' || e.key === 'H') { ui.classList.toggle('hidden'); pinnedHidden = ui.classList.contains('hidden'); }
-      else if (e.key === 'Escape') { if (panelName) openPanel(null); else if (o.electron && o.onDone) o.onDone(); }
+      if (!o.interactive() || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      const combo = K.fromEvent(e); if (!combo) return;
+      const act = Object.keys(keys).find((k) => keys[k] === combo);
+      if (!act) return;
+      e.preventDefault();
+      if (TOOL_IDS.includes(act)) document.querySelector(`#toolbar [data-tool="${act}"]`).click();
+      else if (act === 'settings') openSettings();
+      else if (act === 'help') openPanel('help');
+      else if (act === 'hide') { ui.classList.toggle('hidden'); pinnedHidden = ui.classList.contains('hidden'); }
+      else if (act === 'back') { if (panelName) openPanel(null); else if (o.electron && o.onDone) o.onDone(); }
     });
 
     // auto-hide toolbar after inactivity (web mode)
@@ -235,7 +251,8 @@
     function setVisible(v) { ui.classList.toggle('hidden', !v); if (v) wake(); }
 
     apply(state);
-    return { apply, setVisible, flash, refresh: () => { if (panelName === 'inspect' || panelName === 'settings') {/* keep inputs stable */} }, get state() { return state; } };
+    setKeys(keys);
+    return { apply, setKeys, setVisible, flash, refresh: () => { if (panelName === 'inspect' || panelName === 'settings') {/* keep inputs stable */} }, get state() { return state; } };
   }
 
   root.PondUI = { createUI };
