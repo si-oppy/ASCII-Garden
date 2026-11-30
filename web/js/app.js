@@ -44,9 +44,11 @@
     setInterval(save, 15000); window.addEventListener('beforeunload', save);
     let acc = 0, last = now();
     sim.tick = () => {
-      const t = now(); acc += Math.min(0.25, t - last); last = t;
-      const dt = 1 / 60;
-      while (acc >= dt) { sim.step(dt); acc -= dt; renderer.pushSnap(sim.snapshot(), now()); }
+      const speed = sim.settings.simSpeed || 1, dt = 1 / 60;
+      const t = now(); acc = Math.min(acc + Math.min(0.25, t - last) * speed, dt * speed * 12); last = t;
+      let stepped = false;
+      while (acc >= dt) { sim.step(dt); acc -= dt; stepped = true; }
+      if (stepped) renderer.pushSnap(sim.snapshot(), now());
       if (sim.version !== lastVersion) {
         lastVersion = sim.version;
         const tv = sim.terrainVersion, withT = tv !== lastTerrain; lastTerrain = tv;

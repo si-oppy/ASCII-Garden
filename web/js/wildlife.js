@@ -105,7 +105,8 @@
       if (c.size < c.adult) c.size = Math.min(c.adult, c.size + dt * 0.5);
       const sz = c.size, base = 20 * (0.75 + 0.25 * sz / 110) * st.settings.fishSpeed;
       if (c.state === 2) { // basking
-        c.timer -= dt; c.a += (-0.25 - c.a) * Math.min(1, dt * 0.8); c.b *= Math.exp(-dt * 2);
+        c.timer -= dt;
+        if (c.target && c.target.did) { const lg = (st.debris || []).find((d) => d.id === c.target.did); if (lg) { c.x = lg.x; c.y = lg.y; } else c.timer = 0; } c.a += (-0.25 - c.a) * Math.min(1, dt * 0.8); c.b *= Math.exp(-dt * 2);
         c.heading = wrap(c.heading + Math.sin(t * 0.07 + c.seed) * 0.03 * dt);
         if (c.timer <= 0 || (c.target && c.target.pid && !plants.get(c.target.pid) && c.target.pid > 0)) { c.state = 0; c.timer = rand(70, 200); ctx.addRipple(c.x, c.y, 0.6, 80); c.speed = base; c.target = null; }
         return;
@@ -117,17 +118,23 @@
       if (c.state === 0) {
         c.timer -= dt;
         if (c.timer <= 0) { // go bask: nearest free stone, else the bank
-          let best = null, bd = Infinity;
+          let best = null, bd = Infinity, log = null;
           for (const p of st.plants) {
             if (p.type !== 'stone' || p.size < 26) continue;
             if (st.critters.some((o) => o !== c && o.code === 1 && o.target && o.target.pid === p.id)) continue;
             const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < bd) { bd = d; best = p; }
           }
-          c.target = best ? { x: best.x, y: best.y, pid: best.id } : bankSpot(c, sz * 0.25);
+          for (const d of st.debris || []) { // driftwood big enough to climb on
+            if (d.kind !== 'drift' || d.size < 70) continue;
+            if (st.critters.some((o) => o !== c && o.code === 1 && o.target && o.target.did === d.id)) continue;
+            const q = Math.hypot(d.x - c.x, d.y - c.y) * 0.8; if (q < bd) { bd = q; best = null; log = d; }
+          }
+          c.target = log ? { x: log.x, y: log.y, did: log.id } : best ? { x: best.x, y: best.y, pid: best.id } : bankSpot(c, sz * 0.25);
           if (c.target) { c.state = 1; c.seekT = 0; } else c.timer = 30;
         }
       }
       let margin = ctx.bankPx() + sz * 0.45;
+      if (c.state === 1 && c.target && c.target.did) { const lg = (st.debris || []).find((d) => d.id === c.target.did); if (lg) { c.target.x = lg.x; c.target.y = lg.y; } else { c.state = 0; c.timer = 20; c.target = null; } }
       if (c.state === 1 && c.target) {
         const ox = c.target.x - c.x, oy = c.target.y - c.y, d = Math.hypot(ox, oy) || 1;
         dx += (ox / d) * 3; dy += (oy / d) * 3; tgtDepth = 0.05; margin = ctx.bankPx() + sz * 0.15;
@@ -476,6 +483,15 @@
           case 6: stepSnail(c, dt, t); break;
           case 7: stepTadpole(c, dt); break;
           case 8: stepSpawn(c, dt); break;
+        }
+        // health: species tolerances against the water quality
+        if (c.code === 1 || c.code === 2 || c.code === 6 || c.code === 7) {
+          if (ctx.critHealth(c, dt) <= 0) {
+            c.dead = true; ctx.waste(0.02);
+            const sp = S.critterById[c.kind];
+            ctx.event(`${sp.named ? c.name + ' the ' : 'A '}${sp.name.replace(/s$/, '')} died${c.why ? ' (' + c.why + ')' : ''}.`, 'bad');
+            continue;
+          }
         }
         // drift with the current
         const k = c.code === 3 || c.code === 4 || c.code === 7 ? 0.85 : c.code === 2 && c.state === 2 ? 0.5 : c.code === 1 && c.state !== 2 ? 0.3 : c.code === 6 ? 0.05 : 0;

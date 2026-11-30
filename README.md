@@ -25,6 +25,17 @@ Two render styles, switchable any time in settings:
 ## Features
 
 - **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size)
+- **Pond management sim:** a new pond starts neglected (green water, sludge, low water, rotting leaves, two
+  struggling goldfish) and a step-by-step guide walks you through fixing it and explains what everything does
+- **Water chemistry:** temperature, oxygen, CO2, ammonia (and its toxic free form), nitrite, nitrate, phosphate,
+  pH, KH buffer, GH minerals, algae, cloudiness, hydrogen sulfide from sludge, chlorine from tap water, water level
+  and the nitrogen-cycle bacteria that keep it all in balance
+- **Health and hunger:** every species has its own tolerances; stressed animals sicken and can die, and dead fish
+  float, drift, get scavenged and foul the water until netted out
+- **Debris and erosion:** leaves, twigs and driftwood fall in, drift with the current and sink into sludge (turtles
+  bask on driftwood); unplanted banks erode and cloud the water
+- **Equipment and care:** aerators, filters (which clog and need cleaning), UV clarifiers, water changes, top-ups,
+  dechlorinator, bacteria starter, pH buffer, minerals, barley straw, and a time-speed control
 - **Live wallpaper** on Windows, macOS and Linux, plus a web version for Lively Wallpaper and Wallpaper Engine
 - **Multi-monitor:** one continuous pond; fish and animals swim from screen to screen
 - **Smooth animation:** fish bend as they turn, with swaying tails, flapping fins and shadows
@@ -127,6 +138,9 @@ The pond sits behind your desktop icons, and the app lives in the **system tray*
 | `6` | Inspect | Click a fish or animal to rename, edit or release it |
 | `7` | Remove | Click a plant, fish or animal |
 | `8` | Shape | Dig water, fill land, deepen, make shallower, draw streams, add or remove rocks |
+| `9` | Net | Skim out leaves, twigs, dead fish and excess duckweed, or vacuum sludge |
+| `0` | Equipment | Place aerators, filters, UV clarifiers or driftwood; click a filter to clean it |
+| `W` / `G` | | Water panel (tests, treatments, time speed) / show the setup guide |
 | `S` / `?` / `H` | | Settings / help / hide toolbar |
 
 **Every hotkey can be rebound** in the settings menu: select one, press Enter, then press the new combo
@@ -134,6 +148,17 @@ The pond sits behind your desktop icons, and the app lives in the **system tray*
 the tool keys work inside the pond.
 
 Leave the cursor still and curious fish will swim over.
+
+### Pond care basics
+
+- **Oxygen** is the big one: fish need 5+ mg/L (orfe 6.5+). Aerators, streams and filter returns add it; rot, crowding,
+  warm water and algae at night use it up.
+- **Nitrogen cycle:** fish waste becomes ammonia, filter bacteria turn it into nitrite and then nitrate, and plants and
+  water changes remove the nitrate. A new pond needs time (and bacteria starter) before it can handle many fish.
+- **pH** depends on the KH buffer, which the nitrogen cycle slowly uses up; add pH buffer or change water.
+- **Tap water** contains chlorine; keep "dechlorinate" ticked when topping up or changing water.
+- **Algae** feeds on nitrate and phosphate in sunlight. Plants, shade, barley straw and UV clarifiers keep it down.
+- Hover any reading in the Water panel for an explanation.
 
 ## License
 

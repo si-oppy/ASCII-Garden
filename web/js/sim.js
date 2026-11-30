@@ -1,13 +1,13 @@
 /* Pond simulation. Runs in Electron's main process (shared by every monitor window)
    or directly in the page for browser / Lively / Wallpaper Engine use. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'), require('./species.js'), require('./wildlife.js'), require('./terrain.js'));
-  else root.PondSim = factory(root.PondNoise, root.PondSpecies, root.PondWildlife, root.PondTerrain);
-})(typeof self !== 'undefined' ? self : this, function (N, S, W, TR) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'), require('./species.js'), require('./wildlife.js'), require('./terrain.js'), require('./ecology.js'));
+  else root.PondSim = factory(root.PondNoise, root.PondSpecies, root.PondWildlife, root.PondTerrain, root.PondEcology);
+})(typeof self !== 'undefined' ? self : this, function (N, S, W, TR, E) {
   'use strict';
 
   const SPINE = 14;
-  const STRIDE = 6 + SPINE * 2; // id, phase, amp, depth, speedNorm, size, pts...
+  const STRIDE = 7 + SPINE * 2; // id, phase, amp, depth, speedNorm, size, health (<0: dead, -1-decay), pts...
   const BANK_PX = 46;
   const MAX_FISH = 90, MAX_PLANTS = 400;
   const NAMES = ['Mochi', 'Sora', 'Kumo', 'Hana', 'Yuki', 'Taro', 'Momo', 'Kai', 'Nori', 'Ume', 'Riku', 'Suki', 'Tama',
@@ -15,7 +15,7 @@
     'Dot', 'Pip', 'Fig', 'Sunny', 'Clementine', 'Ziggy', 'Lotus', 'Miso', 'Tofu', 'Ponzu', 'Wasabi', 'Kiku', 'Ren'];
 
   const DEFAULT_SETTINGS = {
-    fontSize: 12, fps: 60, theme: 'auto', banks: true, shadows: true, waterActivity: 1, fishSpeed: 1, wakes: true, fireflies: true, ecosystem: true, renderMode: 'ascii', pixelSize: 4,
+    fontSize: 12, fps: 60, theme: 'auto', banks: true, shadows: true, waterActivity: 1, fishSpeed: 1, wakes: true, fireflies: true, ecosystem: true, renderMode: 'ascii', pixelSize: 4, simSpeed: 1, erosion: true,
   };
 
   const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
@@ -85,7 +85,7 @@
       return [ex, ey];
     }
     function scale() { return clamp(Math.sqrt(st.rects.reduce((a, r) => a + r.w * r.h, 0) / (1920 * 1080)), 0.6, 2.5); }
-    let wild = null;
+    let wild = null, eco = null, siltAcc = 0, siltT = 0, siltPending = false, statusCache = null, statusT = -1;
 
     // ---------- fish ----------
     function makeFish(o) {
@@ -108,7 +108,23 @@
       return f;
     }
 
+    // a dead fish floats belly-up, drifts with the current and slowly breaks down
+    function stepDead(f, dt) {
+      f.decay = Math.min(1, (f.decay || 0) + dt / 480);
+      terr.flowAt(f.x, f.y, FLOW);
+      const mx = (FLOW[0] * 0.9 + N.noise1(f.seed + st.time * 0.01) * 4) * dt, my = (FLOW[1] * 0.9 + N.noise1(f.seed + 40 + st.time * 0.01) * 3) * dt;
+      if (wet(f.x + mx, f.y + my, 0.02)) { f.x += mx; f.y += my; for (let i = 0; i < SPINE; i++) { f.pts[i * 2] += mx; f.pts[i * 2 + 1] += my; } }
+      f.depth += (0 - f.depth) * Math.min(1, dt * 0.3); f.v = 0; f.amp = 0;
+    }
+    function die(f) {
+      const spec = S.fishById[f.species];
+      f.dead = true; f.decay = 0; f.fleeT = 0;
+      eco.event(`${f.name} the ${spec.name} died${f.why ? ' (' + f.why + ')' : ''}. Net out the body before it fouls the water.`, 'bad');
+      changed();
+    }
+
     function stepFish(f, dt, t) {
+      if (f.dead) { stepDead(f, dt); return; }
       const spec = S.fishById[f.species];
       const sz = f.size * cscale();
       const margin = 6 + sz * 0.3;
@@ -135,7 +151,7 @@
       // separation & schooling
       let sx = 0, sy = 0, ax = 0, ay = 0, cx = 0, cy = 0, nc = 0;
       for (const o of st.fish) {
-        if (o === f) continue;
+        if (o === f || o.dead) continue;
         const ox = o.x - f.x, oy = o.y - f.y, d2 = ox * ox + oy * oy;
         const rad = (sz + o.size) * 0.55;
         if (d2 < rad * rad && d2 > 0.01) {
@@ -178,7 +194,7 @@
           speedBoost = 1.25 + f.hunger * 0.6; targetDepth = 0.02; f.target = best;
           if (d < sz * 0.12 + 9) {
             st.food.splice(st.food.indexOf(best), 1);
-            f.hunger = Math.max(0, f.hunger - 0.3);
+            f.hunger = Math.max(0, f.hunger - 0.3); eco.waste(0.00035);
             addRipple(best.x, best.y, 0.55, 70);
           }
         }
@@ -188,6 +204,16 @@
         const prey = wild.fishPrey(f);
         if (prey) { const ox = prey.x - f.x, oy = prey.y - f.y, d = Math.hypot(ox, oy) || 1; dx += (ox / d) * 1.4; dy += (oy / d) * 1.4; targetDepth = 0.15; speedBoost = Math.max(speedBoost, 1.2); }
       }
+      // scavenge dead fish
+      if (!f.target && f.hunger > 0.25 && sz > 50) {
+        for (const o of st.fish) if (o.dead) {
+          const ox = o.x - f.x, oy = o.y - f.y, d = Math.hypot(ox, oy);
+          if (d < 220 && d > 1) { dx += (ox / d) * 1.2; dy += (oy / d) * 1.2; targetDepth = 0.05; if (d < sz * 0.2 + 14) { o.decay = Math.min(1, o.decay + 0.004 * dt); f.hunger = Math.max(0, f.hunger - 0.002 * dt); } break; }
+        }
+      }
+      // low oxygen: gasp at the surface
+      const tol = E.fishTol(f.species);
+      if (st.eco.DO < tol.doMin + 0.4) { targetDepth = 0.01; if (rng() < dt * 0.8) addRipple(f.x + hx * sz * 0.08, f.y + hy * sz * 0.08, 0.3, 40); }
       // curiosity: drift toward a resting pointer
       const ptr = st.pointer;
       if (ptr && ptr.calm) {
@@ -214,7 +240,7 @@
       // speed: cruise / glide cycles
       const cruise = 0.5 + 0.5 * (N.noise1(f.seed * 3.1 + t * 0.17) * 0.5 + 0.5);
       const base = spec.speed * f.speedMul * st.settings.fishSpeed * (0.7 + 0.3 * sz / spec.len[1]);
-      const tv = base * cruise * speedBoost * (1 - Math.min(0.5, Math.abs(f.w) * 0.15));
+      const tv = base * cruise * speedBoost * (1 - Math.min(0.5, Math.abs(f.w) * 0.15)) * (0.45 + 0.55 * (f.health == null ? 1 : f.health));
       f.v += (tv - f.v) * Math.min(1, dt * (tv > f.v ? (f.fleeT > 0 ? 6 : 1.6) : 0.7));
       f.x += (Math.cos(f.heading) * f.v + FLOW[0] * 0.5) * dt;
       f.y += (Math.sin(f.heading) * f.v + FLOW[1] * 0.5) * dt;
@@ -224,7 +250,8 @@
       f.phase += dt * Math.PI * 2 * (0.55 + sn * 2.1);
       f.amp = clamp(0.3 + sn * 1.1 + Math.abs(f.w) * 0.12, 0.25, 1.6);
       f.depth += (clamp(targetDepth, 0, 1) - f.depth) * dt * (f.fleeT > 0 ? 1.5 : 0.25);
-      f.hunger = Math.min(1, f.hunger + dt / 100);
+      f.hunger = clamp(f.hunger + dt / 600 - eco.grazing() * dt * 0.0012, 0, 1); // slow hunger; fish graze algae and plants
+      if (eco.fishHealth(f, dt) <= 0) { die(f); return; }
       if (st.settings.ecosystem) {
         if (f.size < f.adult) f.size = Math.min(f.adult, f.size + dt * (f.adult / 900) * (1.2 - f.hunger));
         if (f.depth < 0.3 && f.hunger > 0.35 && rng() < dt * 0.5 && wild && wild.nibble(f.x, f.y, 2)) f.hunger -= 0.03;
@@ -284,7 +311,7 @@
             st.food.push({ x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r * 0.8, t0: st.time, vx: rand(-4, 4), vy: rand(-4, 4) });
           }
           if (st.food.length > 160) st.food.splice(0, st.food.length - 160);
-          addRipple(c.x, c.y, 0.6, 80);
+          addRipple(c.x, c.y, 0.6, 80); eco.tutorialEvent('feed');
           break;
         case 'touch':
           if (!num(c.x) || !num(c.y)) return;
@@ -301,7 +328,7 @@
         case 'plant': {
           if (!num(c.x) || !num(c.y) || st.plants.length >= MAX_PLANTS) return;
           const p = makePlant({ type: c.species, x: c.x, y: c.y, size: c.size });
-          if (p) { st.plants.push(p); addRipple(c.x, c.y, 0.4, 70); changed(); }
+          if (p) { st.plants.push(p); addRipple(c.x, c.y, 0.4, 70); eco.tutorialEvent('plants'); if (p.type === 'hornwort' || p.type === 'eelgrass') eco.tutorialEvent('oxygenator'); changed(); }
           break;
         }
         case 'remove': {
@@ -313,6 +340,8 @@
           }
           let bestF = null, bf = Infinity;
           if (c.fish !== false) for (const f of st.fish) { const d = distToFish(f, c.x, c.y) - f.size * 0.12; if (d < bf) { bf = d; bestF = f; } }
+          const ne = eco.nearestRemovable(c.x, c.y);
+          if (ne && ne.d < 14) { eco.removeById(ne.type, ne.id); addRipple(c.x, c.y, 0.4, 70); break; }
           const nc = wild.nearest(c.x, c.y);
           if (nc && nc.d < 14 && nc.d <= bf && nc.d <= bp) { wild.command({ type: 'removeCritter', id: nc.c.id }); break; }
           if (bestF && bf < 14 && bf <= bp) { st.fish.splice(st.fish.indexOf(bestF), 1); addRipple(bestF.x, bestF.y, 0.7, 90); changed(); }
@@ -323,7 +352,7 @@
           if (st.fish.length >= MAX_FISH || !S.fishById[c.species]) return;
           const f = makeFish({ species: c.species, x: num(c.x) ? c.x : undefined, y: num(c.y) ? c.y : undefined, size: c.size, name: c.name });
           f.depth = 0.05; f.fleeT = 0.8; f.fleeX = f.x - Math.cos(f.heading) * 50; f.fleeY = f.y - Math.sin(f.heading) * 50;
-          st.fish.push(f); addRipple(f.x, f.y, 0.8, 90); changed();
+          f.health = 1; st.fish.push(f); addRipple(f.x, f.y, 0.8, 90); eco.tutorialEvent('fish'); changed();
           break;
         }
         case 'removeFish': {
@@ -346,6 +375,7 @@
             for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in c.patch && typeof c.patch[k] === typeof DEFAULT_SETTINGS[k]) st.settings[k] = c.patch[k];
             if (st.settings.renderMode !== 'pixel') st.settings.renderMode = 'ascii';
             st.settings.pixelSize = clamp(Math.round(st.settings.pixelSize), 2, 10);
+            st.settings.simSpeed = clamp(Math.round(st.settings.simSpeed), 1, 50);
             changed();
           }
           break;
@@ -362,8 +392,34 @@
         case 'clearStreams': terr.streams = []; terr.recomputeFlow(); terr.version++; break;
         case 'clearPlants': st.plants = []; changed(); break;
         case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; changed(); break;
-        case 'reset': st.fish = []; st.plants = []; st.food = []; populateDefault(); wild.load([]); wild.populate(); changed(); break;
+        case 'reset': if (c.scenario === 'neglected') scenarioNeglected(); else scenarioEstablished(); changed(); break;
+        case 'waterChange': case 'topUp': case 'additive': case 'net': case 'vacuum': case 'placeDevice': case 'deviceAt': case 'removeDevice': case 'addDebris': case 'tutorial':
+          eco.command(c); if (c.type === 'vacuum' || c.type === 'net') { siltPending = true; changed(); }
+          break;
       }
+    }
+
+    function scenarioEstablished() {
+      st.fish = []; st.plants = []; st.food = [];
+      terr.generate('large', Math.floor(rng() * 1000) + 1); populateDefault(); wild.load([]); wild.populate(); eco.established();
+      for (const f of st.fish) f.health = 1;
+    }
+    // a run-down pond for the guided setup: green water, sludge, low level, rotting debris, two struggling goldfish
+    function scenarioNeglected() {
+      st.fish = []; st.plants = []; st.food = [];
+      eco.neglected();
+      const place = (type, size, nearBank) => {
+        let p = randomWaterPoint(20);
+        if (nearBank) for (let k = 0; k < 30; k++) { const q = randomWaterPoint(8); if (!inWater(q.x, q.y, 120)) { p = q; break; } }
+        const pl = makePlant({ type, x: p.x, y: p.y, size }); if (pl) st.plants.push(pl);
+      };
+      for (let k = 0; k < 3; k++) place('duckweed', rand(130, 170));
+      place('lily', 60); place('lily', 50); place('cattail', 60, true);
+      for (let k = 0; k < 2; k++) { const f = makeFish({ species: 'goldfish', size: rand(70, 90) }); f.health = 0.45; f.hunger = 0.75; st.fish.push(f); }
+      wild.load([]);
+      wild.command({ type: 'addCritter', species: 'snail', ...randomWaterPoint(20) });
+      wild.command({ type: 'addCritter', species: 'snail', ...randomWaterPoint(20) });
+      for (let k = 0; k < 3; k++) wild.command({ type: 'addCritter', species: 'strider', ...randomWaterPoint(20) });
     }
 
     function populateDefault() {
@@ -397,7 +453,7 @@
       for (const f of st.fish) stepFish(f, dt, t);
       if (st.settings.ecosystem && st.fish.length < Math.round(30 * scale())) {
         for (const f of st.fish) {
-          if (f.size >= f.adult * 0.95 && f.hunger < 0.25 && rng() < dt / 450) {
+          if (!f.dead && (f.health == null || f.health > 0.8) && f.size >= f.adult * 0.95 && f.hunger < 0.25 && rng() < dt / 450) {
             const spec = S.fishById[f.species];
             const fry = makeFish({ species: f.species, x: f.x - Math.cos(f.heading) * f.size * 0.5, y: f.y - Math.sin(f.heading) * f.size * 0.5, size: Math.max(22, spec.len[0] * 0.18), adult: rand(spec.len[0], spec.len[1]), heading: f.heading });
             if (inUnion(fry.x, fry.y)) { st.fish.push(fry); addRipple(fry.x, fry.y, 0.3, 50); changed(); }
@@ -406,12 +462,19 @@
         }
       }
       wild.step(dt, t);
+      eco.step(dt);
+      const before = st.fish.length;
+      st.fish = st.fish.filter((f) => { if (f.dead && f.decay >= 1) { eco.addSilt(f.x, f.y, 0.04, 20); return false; } return true; });
+      if (st.fish.length !== before) changed();
       for (let i = st.food.length - 1; i >= 0; i--) {
         const fd = st.food[i];
         terr.flowAt(fd.x, fd.y, FLOW);
         fd.x += (fd.vx + FLOW[0]) * dt; fd.y += (fd.vy + FLOW[1]) * dt; fd.vx *= 0.995; fd.vy *= 0.995;
-        if (t - fd.t0 > 50 || !wet(fd.x, fd.y, 0.02)) st.food.splice(i, 1);
+        if (t - fd.t0 > 50) { eco.waste(0.0008, fd.x, fd.y); st.food.splice(i, 1); } // uneaten food rots
+        else if (!wet(fd.x, fd.y, 0.02)) st.food.splice(i, 1);
       }
+      siltAcc += eco.takeSiltDirty();
+      if (siltAcc > 0.4 || (siltAcc > 0 && t - siltT > 4)) { siltPending = true; siltAcc = 0; siltT = t; changed(); }
       while (st.ripples.length && t - st.ripples[0].t0 > 5) st.ripples.shift();
       // terrain edits: recompute the flow and publish at most ~8 times a second
       if (terr.version !== terrSent && t - terrSentT > 0.12) {
@@ -425,13 +488,19 @@
       st.fish.forEach((f, i) => {
         const o = i * STRIDE;
         fish[o] = f.id; fish[o + 1] = f.phase; fish[o + 2] = f.amp || 0.4; fish[o + 3] = f.depth; fish[o + 4] = f.v / (f.size * cscale()); fish[o + 5] = f.size * cscale();
-        fish.set(f.pts, o + 6);
+        fish[o + 6] = f.dead ? -1 - (f.decay || 0) : f.health == null ? 1 : f.health;
+        fish.set(f.pts, o + 7);
       });
       const food = new Float32Array(st.food.length * 3);
       st.food.forEach((fd, i) => { food[i * 3] = fd.x; food[i * 3 + 1] = fd.y; food[i * 3 + 2] = st.time - fd.t0; });
       const rip = new Float32Array(st.ripples.length * 4);
       st.ripples.forEach((r, i) => { rip[i * 4] = r.x; rip[i * 4 + 1] = r.y; rip[i * 4 + 2] = r.t0; rip[i * 4 + 3] = r.amp + Math.floor(r.speed) * 4; });
-      return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot() };
+      if (statusT !== Math.floor(st.time) || !statusCache) { // per-animal status for the inspector, refreshed once a second
+        statusT = Math.floor(st.time);
+        statusCache = st.fish.map((f) => [f.id, f.dead ? -1 : +(f.health == null ? 1 : f.health).toFixed(3), +f.hunger.toFixed(3), f.dead ? 'dead' : f.why || ''])
+          .concat(st.critters.filter((c) => c.health != null).map((c) => [c.id, +c.health.toFixed(3), 0, c.why || '']));
+      }
+      return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot(), deb: eco.snapshotDebris(), eco: eco.readings(), status: statusCache };
     }
 
     function worldInfo(withTerrain) {
@@ -441,14 +510,16 @@
         plants: st.plants.map((p) => ({ ...p })),
         fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, seed: f.seed, name: f.name, speedMul: f.speedMul })),
         critters: wild.meta(),
+        devices: st.devices.map((d) => ({ ...d })), tutorial: eco.tutorialInfo(),
+        silt: siltPending || withTerrain ? ((siltPending = false), terr.siltBytes()) : undefined,
       };
     }
 
     function serialize() {
       return {
         v: 1, settings: { ...st.settings },
-        fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, adult: f.adult, seed: f.seed, name: f.name, speedMul: f.speedMul, x: f.x, y: f.y, heading: f.heading })),
-        critters: wild.serialize(), terrain: terr.serialize(),
+        fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, adult: f.adult, seed: f.seed, name: f.name, speedMul: f.speedMul, x: f.x, y: f.y, heading: f.heading, health: f.health, hunger: f.hunger, dead: f.dead, decay: f.decay })),
+        critters: wild.serialize(), terrain: terr.serialize(), eco: eco.serialize(),
         plants: st.plants.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, size: p.size, rot: p.rot, seed: p.seed, flower: p.flower })),
       };
     }
@@ -461,10 +532,14 @@
         st.fish = []; st.plants = [];
         for (const f of data.fish || []) if (S.fishById[f.species] && st.fish.length < MAX_FISH) {
           const ok = typeof f.x === 'number' && inWater(f.x, f.y, 10, 0.1);
-          st.fish.push(makeFish({ ...f, x: ok ? f.x : undefined, y: ok ? f.y : undefined }));
+          const nf = makeFish({ ...f, x: ok ? f.x : undefined, y: ok ? f.y : undefined });
+          nf.health = typeof f.health === 'number' ? f.health : 1; if (typeof f.hunger === 'number') nf.hunger = f.hunger;
+          if (f.dead) { nf.dead = true; nf.decay = f.decay || 0; }
+          st.fish.push(nf);
         }
         for (const p of data.plants || []) if (inUnion(p.x, p.y) && st.plants.length < MAX_PLANTS) { const pl = makePlant(p); if (pl) st.plants.push(pl); }
         if (Array.isArray(data.critters)) wild.load(data.critters); else wild.populate(); // older saves gain wildlife
+        if (!eco.load(data.eco)) eco.established(); // older saves: clean water and basic equipment
         for (const o of [...st.fish, ...st.plants, ...st.critters]) st.nextId = Math.max(st.nextId, o.id + 1);
         changed();
         return true;
@@ -481,12 +556,13 @@
     }
 
     function addPlant(o) { const p = makePlant(o); if (p) st.plants.push(p); return p; }
+    eco = E.create({ st, rng, rand, terr: () => terr, inWater, wet, nearestWater, randomWaterPoint, addRipple, changed, scale });
     wild = W.create({
       st, rng, rand, inUnion, inWater, randomWaterPoint, addRipple, bankPx, changed, edge, scale, addPlant,
-      cscale, flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
+      cscale, critHealth: (c, dt) => eco.critHealth(c, dt), event: (t, l) => eco.event(t, l), waste: (a) => eco.waste(a), flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
       randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
     });
-    if (opts.state && load(opts.state)) { /* restored */ } else { terr.generate('large', 1); populateDefault(); wild.populate(); }
+    if (opts.state && load(opts.state)) { /* restored */ } else scenarioNeglected(); // new ponds start run-down with the guided setup
 
     return {
       step, snapshot, worldInfo, serialize, command, setRects,
@@ -494,5 +570,5 @@
     };
   }
 
-  return { createSim, resolveTheme, SPINE, STRIDE, BANK_PX, DEFAULT_SETTINGS, CSTRIDE: W.CSTRIDE };
+  return { createSim, resolveTheme, SPINE, STRIDE, BANK_PX, DEFAULT_SETTINGS, CSTRIDE: W.CSTRIDE, DSTRIDE: E.DSTRIDE };
 });

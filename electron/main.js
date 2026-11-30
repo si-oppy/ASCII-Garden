@@ -15,7 +15,7 @@ const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 const START_INTERACT = process.argv.includes('--interact');
 
 let sim, tray, windows = [], mode = START_INTERACT ? 'interact' : 'wallpaper', paused = false;
-let uiState = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null, brush: 'water', brushSize: 80 };
+let uiState = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null, brush: 'water', brushSize: 80, netMode: 'skim', gear: 'aerator' };
 let saveTimer = null, menuWin = null, capturing = false, failedKeys = [];
 let config = loadConfig();
 
@@ -144,6 +144,7 @@ function menuState() {
     settings: { ...sim.settings }, hotkeys: config.hotkeys, failed: failedKeys, mode, paused, version: app.getVersion(), platform: process.platform,
     login: process.platform === 'linux' ? false : app.getLoginItemSettings().openAtLogin,
     stats: { fish: w.fish.length, plants: w.plants.length, animals: snap.crit.length / 11 },
+    eco: snap.eco, tutorial: w.tutorial,
   };
 }
 function pushMenuState() { if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) menuWin.webContents.send('menu:state', menuState()); }
@@ -195,7 +196,8 @@ function startLoop() {
   let last = process.hrtime.bigint(), acc = 0, lastVersion = -1, lastSaveT = 0, lastTerrain = -1;
   setInterval(() => {
     const now = process.hrtime.bigint();
-    acc += Math.min(0.25, Number(now - last) / 1e9); last = now;
+    const speed = sim.settings.simSpeed || 1;
+    acc = Math.min(acc + Math.min(0.25, Number(now - last) / 1e9) * speed, DT * speed * 12); last = now;
     if (paused) { acc = 0; return; }
     while (acc >= DT) { sim.step(DT); acc -= DT; }
     if (sim.version !== lastVersion) {
@@ -209,7 +211,7 @@ function startLoop() {
 }
 
 // ------------------------------------------------------------------ ipc
-const TOOLS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove', 'shape'];
+const TOOLS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove', 'shape', 'net', 'gear'];
 ipcMain.on('pond:ready', (e) => { e.sender.send('pond:world', sim.worldInfo(true)); e.sender.send('pond:ui', uiState); sendKeys(e.sender); });
 ipcMain.on('pond:openMenu', () => showMenu());
 // settings menu
@@ -223,6 +225,8 @@ ipcMain.on('menu:action', (_e, id) => {
   else if (id === 'feed') feedCentre();
   else if (id === 'login' && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !app.getLoginItemSettings().openAtLogin });
   else if (id === 'clearPlants') sim.command({ type: 'clearPlants' });
+  else if (id === 'guide') { sim.command({ type: 'tutorial', action: 'start' }); if (mode !== 'interact') { if (menuWin) menuWin.hide(); toggleInteract(); } }
+  else if (/^scenario:(neglected|established)$/.test(id)) sim.command({ type: 'reset', scenario: id.slice(9) });
   else if (/^preset:(small|medium|large|full)$/.test(id)) sim.command({ type: 'terrainPreset', size: id.slice(7) });
   else if (id === 'clearStreams') sim.command({ type: 'clearStreams' });
   else if (id === 'reset') sim.command({ type: 'reset' });
@@ -250,6 +254,8 @@ ipcMain.on('pond:ui', (_e, p) => {
   if (typeof p.fish === 'string') uiState.fish = p.fish;
   if (typeof p.wild === 'string') uiState.wild = p.wild;
   if (typeof p.brush === 'string') uiState.brush = p.brush;
+  if (p.netMode === 'skim' || p.netMode === 'vacuum') uiState.netMode = p.netMode;
+  if (['aerator', 'filter', 'uv', 'drift'].includes(p.gear)) uiState.gear = p.gear;
   if (typeof p.brushSize === 'number' && p.brushSize >= 16 && p.brushSize <= 400) uiState.brushSize = p.brushSize;
   if ('selected' in p) uiState.selected = typeof p.selected === 'number' ? p.selected : null;
   broadcast('pond:ui', uiState);

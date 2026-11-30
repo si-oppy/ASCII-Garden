@@ -25,3 +25,20 @@ button.active { color: #04161c; background: #8fd3c4; }
 kbd { color: #fff; }
 #status { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); color: #cfe; background: rgba(4,18,24,.75); padding: 2px 8px; opacity: 0; transition: opacity .3s; }
 #status.show { opacity: 1; }
+
+#tutorial { position: absolute; left: 16px; top: 16px; width: min(380px, calc(100vw - 32px)); padding: 10px 12px; white-space: pre-wrap; }
+#tutorial .t-title { color: #8fd3c4; margin-bottom: 6px; } #tutorial .t-title::before { content: "== "; color: #3a7a78; }
+#tutorial .t-goal { margin-top: 8px; color: #f0d080; } #tutorial .t-goal::before { content: "> "; }
+#tutorial .t-btns { margin-top: 6px; display: flex; gap: 6px; }
+#tutorial.mini { width: auto; white-space: nowrap; }
+#toolbar button.pulse { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { color: #04161c; background: #f0d080; } }
+#toasts { position: absolute; right: 16px; top: 16px; width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; }
+#toasts .toast { pointer-events: auto; background: rgba(4,18,24,.9); border-left: 3px solid #8fd3c4; padding: 6px 10px; color: #cfe; transition: opacity .6s; }
+#toasts .toast.warn { border-color: #f0a060; } #toasts .toast.bad { border-color: #f06060; } #toasts .toast.good { border-color: #80e080; }
+.meter { display: inline-block; width: 90px; height: 8px; background: #021015; border: 1px solid #2a5a58; vertical-align: middle; }
+.meter > i { display: block; height: 100%; }
+.read { display: grid; grid-template-columns: 20ch 9ch 96px 1fr; gap: 2px 8px; align-items: center; }
+.read .g { color: #80e080; } .read .w { color: #f0d080; } .read .b { color: #f07060; }
+.read .lbl { cursor: help; }
+#ui.hidden #tutorial, #ui.hidden #toasts { opacity: 1; }

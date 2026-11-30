@@ -7,6 +7,7 @@
   const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const pad = (t, n) => (t.length >= n ? t.slice(0, n) : t + ' '.repeat(n - t.length));
 
+  const HEALTH = [['DO', 'Oxygen', 'mg/L', 1], ['TAN', 'Ammonia', 'ppm', 2], ['NO2', 'Nitrite', 'ppm', 2], ['NO3', 'Nitrate', 'ppm', 0], ['pH', 'pH', '', 1], ['KH', 'KH', 'dKH', 1], ['temp', 'Temperature', 'C', 1], ['algae', 'Algae', '%', 0], ['level', 'Water level', '%', 0], ['bact', 'Filter bacteria', '%', 0]];
   const items = () => {
     const isMac = /Mac/.test(navigator.platform), linux = S && S.platform === 'linux';
     const L = [
@@ -22,6 +23,12 @@
       { t: 'toggle', k: 'shadows', l: 'Fish shadows' },
       { t: 'toggle', k: 'wakes', l: 'Surface wakes' },
       { t: 'toggle', k: 'fireflies', l: 'Fireflies (dusk / night)' },
+      { h: 'POND HEALTH  (live water tests)' },
+      ...(S && S.eco ? HEALTH.map(([k, l, u, dg]) => ({ t: 'info', l, v: () => { const v = S.eco.r[k] || 0; return (v >= 100 ? Math.round(v) : v.toFixed(dg)) + ' ' + u; }, k })) : []),
+      { t: 'choice', k: 'simSpeed', l: 'Time speed', o: [[1, '1x'], [2, '2x'], [5, '5x'], [10, '10x'], [20, '20x']] },
+      { t: 'toggle', k: 'erosion', l: 'Bank erosion' },
+      { t: 'action', id: 'guide', l: 'Start the setup guide' },
+      { t: 'apply', id: 'scenario', l: 'Start a new pond', o: [['neglected', 'neglected (guided)'], ['established', 'established']] },
       { h: 'APP' },
       { t: 'action', id: 'interact', l: S && S.mode === 'interact' ? 'Return to wallpaper' : 'Interact with pond', key: 'interact' },
       { t: 'appToggle', id: 'paused', l: 'Pause animation', key: 'pause' },
@@ -52,6 +59,7 @@
     if (it.t === 'range') return bar(it, st[it.k]);
     if (it.t === 'choice') { const o = it.o.find((q) => q[0] === st[it.k]) || it.o[0]; return '<b class="btn" data-d="-1">&lt;</b> ' + esc(o[1]) + ' <b class="btn" data-d="1">&gt;</b>'; }
     if (it.t === 'appToggle') return S[it.id] ? '[x]' : '[ ]';
+    if (it.t === 'info') return esc(it.v());
     if (it.t === 'apply') {
       const o = it.o[applySel[it.id] || 0];
       return '<b class="btn" data-d="-1">&lt;</b> ' + esc(o[1]) + ' <b class="btn" data-d="1">&gt;</b> ' + (confirmId === it.id ? '<span class="w">Enter again to apply</span>' : '<span class="d">Enter to apply</span>');
@@ -88,7 +96,7 @@
     if (el) el.scrollIntoView({ block: 'nearest' });
   }
 
-  const selectable = (n) => { const it = items()[n]; return it && it.h === undefined; };
+  const selectable = (n) => { const it = items()[n]; return it && it.h === undefined && it.t !== 'info'; };
   function move(d) { const L = items(); let n = sel; do { n = (n + d + L.length) % L.length; } while (!selectable(n)); sel = n; render(); }
   function flash(t) { msg = t; msgT = Date.now() + 2500; render(); setTimeout(render, 2600); }
 

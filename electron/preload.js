@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const plain = (s) => ({ t: s.t, v: s.v, fish: Array.from(s.fish), food: Array.from(s.food), rip: Array.from(s.rip), crit: Array.from(s.crit || []) });
+const plain = (s) => ({ t: s.t, v: s.v, fish: Array.from(s.fish), food: Array.from(s.food), rip: Array.from(s.rip), crit: Array.from(s.crit || []), deb: Array.from(s.deb || []), eco: s.eco, status: s.status });
 
 // pond windows
 contextBridge.exposeInMainWorld('pondHost', {

@@ -109,6 +109,9 @@
         s.renderMode !== this.settings.renderMode || s.pixelSize !== this.settings.pixelSize ||
         JSON.stringify(old.rects) !== JSON.stringify(info.rects);
       if (info.terrain) { this.terrain = TR.fromRender(info.terrain, info.rects); relayout = true; }
+      if (info.silt && this.terrain) { const f = new Float32Array(info.silt.length); for (let k = 0; k < f.length; k++) f[k] = info.silt[k] / 255; this.siltF = f; }
+      this.devices = info.devices || [];
+      this.tutorial = info.tutorial;
       this.settings = { ...s };
       this.themeName = SIM.resolveTheme(s.theme);
       this.theme = THEMES[this.themeName] || THEMES.day;
@@ -129,6 +132,8 @@
       else this.offset += (off - this.offset) * 0.02;
       this.snaps.push(snap);
       if (this.snaps.length > 8) this.snaps.shift();
+      if (snap.eco) this.eco = snap.eco;
+      if (snap.status && snap.status !== this._statusRef) { this._statusRef = snap.status; this.status = new Map(snap.status.map((q) => [q[0], q])); }
     }
 
     // ---------------------------------------------------------------- layout & static layers
@@ -396,11 +401,11 @@
         const id = a.fish[o], m = this.meta.get(id); if (!m) continue;
         const ob = b.map.get(id), fb = ob === undefined ? a.fish : b.fish, q = ob === undefined ? o : ob, A = a.fish;
         const pts = new Float32Array(SPINE * 2);
-        for (let j = 0; j < SPINE * 2; j++) pts[j] = A[o + 6 + j] + (fb[q + 6 + j] - A[o + 6 + j]) * al;
-        out.push({ id, m, pts, size: A[o + 5] + (fb[q + 5] - A[o + 5]) * al, phase: A[o + 1] + (fb[q + 1] - A[o + 1]) * al, amp: A[o + 2] + (fb[q + 2] - A[o + 2]) * al,
+        for (let j = 0; j < SPINE * 2; j++) pts[j] = A[o + 7 + j] + (fb[q + 7 + j] - A[o + 7 + j]) * al;
+        out.push({ id, m, pts, health: fb[q + 6], size: A[o + 5] + (fb[q + 5] - A[o + 5]) * al, phase: A[o + 1] + (fb[q + 1] - A[o + 1]) * al, amp: A[o + 2] + (fb[q + 2] - A[o + 2]) * al,
           depth: A[o + 3] + (fb[q + 3] - A[o + 3]) * al, sn: A[o + 4] });
       }
-      return { fish: out, food: b.food, rip: b.rip, crit: this.interpCrit(a, b, al), t: a.t + (b.t - a.t) * al };
+      return { fish: out, food: b.food, rip: b.rip, crit: this.interpCrit(a, b, al), deb: this.interpDebris(a, b, al), t: a.t + (b.t - a.t) * al };
     }
 
     render(nowSec) {
@@ -430,6 +435,8 @@
       layer.sort((a, b) => b.depth - a.depth);
       for (const L of layer) L.g ? this.drawFish(L.g) : this.drawCritter(L.c);
       this.drawCritters(crit, 'surface');
+      this.drawDebris(st.deb || []);
+      this.drawDevices(t);
       this.food(st.food);
       for (const p of this.plants.floating) this.drawPlant(p, t);
       for (const p of this.plants.top) this.drawPlant(p, t);
@@ -471,6 +478,9 @@
       const th = this.theme, act = this.settings.waterActivity, cols = this.cols, cw = this.cw, ch = this.ch;
       const SBG = this.SBG, WB = this.WB, RIP = this.RIP, tt = t * act;
       const wfg = th.wfg, gl = th.glint, foam = th.foam;
+      const T = this.terrain, er = this.eco && this.eco.r;
+      const ecoT = er ? { algae: er.algae01 || 0, sed: er.sed || 0, turb: (er.turb || 0) / 100 } : null;
+      const mud = mix(th.sand, [60, 46, 30], 0.6), green = mix([46, 104, 46], th.deep, 0.25), brown = [104, 90, 60];
       const P = 2.4, cyc = t / P, ph1 = cyc - Math.floor(cyc), ph2 = (cyc + 0.5) - Math.floor(cyc + 0.5);
       const w1 = 1 - Math.abs(2 * ph1 - 1), w2 = 1 - w1, z1 = Math.floor(cyc) * 3.17, z2 = Math.floor(cyc + 0.5) * 3.17 + 1.3;
       if (this.pixel) {
@@ -500,6 +510,13 @@
           }
           const d = this.DEPTH[i], fx = this.FX[i], fy = this.FY[i], sp = Math.hypot(fx, fy), rp = RIP[i];
           let br = SBG[i * 3], bgg = SBG[i * 3 + 1], bb = SBG[i * 3 + 2];
+          // pond condition: sludge on the bottom, green algae and brown silt in the water
+          if (ecoT) {
+            const sl = this.siltF ? T.sample(this.siltF, px, py) : 0;
+            if (sl > 0.02) { const k = Math.min(0.85, sl * 0.9) * (1 - d * 0.55) * (1 - ecoT.turb * 0.5); br += (mud[0] - br) * k; bgg += (mud[1] - bgg) * k; bb += (mud[2] - bb) * k; }
+            const ka = ecoT.algae * 0.55, ks = ecoT.sed * 0.6;
+            br += (green[0] - br) * ka + (brown[0] - br) * ks; bgg += (green[1] - bgg) * ka + (brown[1] - bgg) * ks; bb += (green[2] - bb) * ka + (brown[2] - bb) * ks;
+          }
           // caustics: thin bright lines on a shallow bottom
           if (d < 0.45 && act > 0 && !(this.pixel && (c & 1 || r & 1) && this.CBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] === 0)) {
             const cz = Math.abs(N.noise3(px * 0.035 + tt * 0.08, py * 0.035, tt * 0.35)) + Math.abs(N.noise3(px * 0.05, py * 0.05 - tt * 0.06, tt * 0.3 + 9)) * 0.6;
@@ -544,6 +561,7 @@
             if (v > 0.8) chc = 126; else if (v > 0.68) chc = 45; else if (v > 0.6) chc = 46;
             if (chc !== 32) k = clamp((Math.abs(v) - 0.42) * 1.8, 0, 1) * (0.5 + 0.5 * (1 - d));
           }
+          if (chc === 32 && ecoT && ecoT.algae > 0.4 && N.hash2(gx, gy, Math.floor(t * 0.4)) < (ecoT.algae - 0.4) * 0.5) { chc = 46; fc = tc = [104, 160, 64]; k = 1; } // algae scum
           this.CH[i] = chc;
           if (chc !== 32) this.FG[i] = pack(fc[0] + (tc[0] - fc[0]) * k, fc[1] + (tc[1] - fc[1]) * k, fc[2] + (tc[2] - fc[2]) * k);
         }
@@ -587,7 +605,7 @@
       addFin(0.22, size * 0.17, 0.95, 1);
       if (size > 100) addFin(0.5, size * 0.08, 0.7, 0.4);
       return { id: f.id, m, spec, size, Q, nx, ny, fins, depth: f.depth, wmax,
-        x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach, hs: 0, hside: 0, hk: 0 };
+        x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach, hs: 0, hside: 0, hk: 0, health: f.health == null ? 1 : f.health };
     }
 
     bodyW(spec, size, s) {
@@ -665,12 +683,14 @@
     drawFish(g) {
       const cw = this.cw, ch = this.ch, spec = g.spec, seed = g.m.seed, SX = this.SX, SY = this.SY;
       const [c0, c1, r0, r1] = this.cellRange(g, 0, 0);
-      const fade = 0.04 + g.depth * 0.38, finA = spec.finAlpha * (1 - g.depth * 0.55);
+      const turb = this.eco ? this.eco.r.turb / 100 : 0;
+      const dead = g.health < 0, decay = dead ? -1 - g.health : 0, pale = dead ? 0.55 + decay * 0.35 : Math.max(0, 1 - g.health) * 0.35;
+      const fade = Math.min(0.92, 0.04 + g.depth * 0.38 + turb * g.depth * 0.6 + (dead ? decay * 0.45 : 0)), finA = spec.finAlpha * (1 - g.depth * 0.55) * (dead ? 0.6 : 1);
       const sel = g.id === this.selectedId || g.id === this.hoverId;
       const margin = Math.hypot(cw, ch) * 0.5;
       const gillPx = Math.max(cw * 0.45, g.size * 0.012);
       const shadeCol = (col, sd, wb) => {
-        let c = this.lit(mul(col, 0.62 + 0.38 * Math.sqrt(Math.max(0, 1 - sd * sd)) + (sd < 0 ? 0.04 : -0.04)));
+        let c = this.lit(mul(pale ? mix(col, dead ? [226, 220, 204] : [200, 196, 186], pale) : col, 0.62 + 0.38 * Math.sqrt(Math.max(0, 1 - sd * sd)) + (sd < 0 ? 0.04 : -0.04)));
         if (sel) c = mix(c, [255, 255, 255], 0.15);
         return mix(c, wb, fade);
       };
@@ -727,7 +747,7 @@
       for (const sd of [-1, 1]) {
         const ex = g.Q[ei * 2] + g.nx[ei] * ew * sd, ey = g.Q[ei * 2 + 1] + g.ny[ei] * ew * sd;
         const i = this.idx(Math.floor(ex / cw), Math.floor(ey / ch));
-        if (i >= 0 && this.Z[i] === 2 && this.sample(g, ex, ey) === 2) this.put(i, g.size > 160 ? C('@') : 111, mix(dark, this.wb(i), fade), null, 2);
+        if (i >= 0 && this.Z[i] === 2 && this.sample(g, ex, ey) === 2) this.put(i, dead ? C('x') : g.size > 160 ? C('@') : 111, mix(dead ? [90, 80, 70] : dark, this.wb(i), fade), null, 2);
       }
       // koi barbels
       if (spec.id !== 'goldfish' && spec.id !== 'comet' && spec.id !== 'shubunkin' && spec.id !== 'orfe' && g.size > 120) {
@@ -967,7 +987,7 @@
     labels(geo) {
       for (const g of geo) {
         if (g.id !== this.selectedId && g.id !== this.hoverId) continue;
-        const text = ' ' + g.m.name + ' ';
+        const text = ' ' + g.m.name + (g.health < 0 ? ' (dead)' : '') + ' ';
         if (this.pixel) { this.textOverlay.push({ text, x: g.Q[0], y: g.Q[1] - g.wmax - g.size * 0.15 - 10, box: true }); continue; }
         const gx = Math.floor(g.Q[0] / this.cw - text.length / 2), gy = Math.floor((g.Q[1] - g.wmax - g.size * 0.15) / this.ch) - 1;
         for (let k = 0; k < text.length; k++) this.put(this.idx(gx + k, gy), C(text[k]), [255, 250, 230], [20, 28, 36], 10);

@@ -29,6 +29,9 @@
     T.depth = T.depth || new Float32Array(n); T.rock = T.rock || new Uint8Array(n);
     T.fx = T.fx || new Float32Array(n); T.fy = T.fy || new Float32Array(n);
     T.streams = T.streams || []; T.version = T.version || 1;
+    T.silt = T.silt || new Float32Array(n);   // sludge on the bottom, 0..1
+    if (T.level == null) T.level = 1;         // water level (1 = full); a low level pulls the shoreline in
+    T.levelDrop = () => (1 - T.level) * 0.55;
     T.inUnion = (x, y) => { for (const r of rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true; return false; };
     // bilinear sample of a tile array at world coords
     T.sample = (arr, x, y) => {
@@ -48,9 +51,9 @@
       return (arr[j0 * c + i0] * (1 - a) + arr[j0 * c + i1] * a) * (1 - b) + (arr[j1 * c + i0] * (1 - a) + arr[j1 * c + i1] * a) * b;
     };
     T.tileIdx = (x, y) => { const i = Math.floor((x - T.x0) / TILE), j = Math.floor((y - T.y0) / TILE); return i < 0 || j < 0 || i >= T.cols || j >= T.rows ? -1 : j * T.cols + i; };
-    T.depthAt = (x, y) => (T.inUnion(x, y) ? T.sample(T.depth, x, y) : 0);
+    T.depthAt = (x, y) => (T.inUnion(x, y) ? Math.max(0, T.sample(T.depth, x, y) - T.levelDrop()) : 0);
     T.rockAt = (x, y) => { const i = T.tileIdx(x, y); return i >= 0 && T.rock[i] === 1; };
-    T.wet = (x, y, minD) => T.inUnion(x, y) && !T.rockAt(x, y) && T.sample(T.depth, x, y) > (minD || 0.04);
+    T.wet = (x, y, minD) => T.inUnion(x, y) && !T.rockAt(x, y) && T.sample(T.depth, x, y) - T.levelDrop() > (minD || 0.04);
     T.flowAt = (x, y, out) => { out[0] = T.sample(T.fx, x, y); out[1] = T.sample(T.fy, x, y); return out; };
     return T;
   }
@@ -156,7 +159,8 @@
     T.recomputeFlow = () => {
       const C = T.cols, R = T.rows, fx = T.fx, fy = T.fy;
       const wet = new Uint8Array(n), sx = new Float32Array(n), sy = new Float32Array(n), src = new Float32Array(n);
-      for (let k = 0; k < n; k++) wet[k] = T.depth[k] > 0.04 && !T.rock[k] ? 1 : 0;
+      const ld = T.levelDrop();
+      for (let k = 0; k < n; k++) wet[k] = T.depth[k] - ld > 0.04 && !T.rock[k] ? 1 : 0;
       for (const s of T.streams) forSegments(s.pts, s.w, (k, q, dx, dy) => {
         const f = Math.pow(1 - q, 0.6);
         sx[k] += dx * f * STREAM_SPEED; sy[k] += dy * f * STREAM_SPEED; src[k] = Math.max(src[k], f);
@@ -188,7 +192,8 @@
 
     T.serialize = () => {
       const d = new Uint8Array(n); for (let k = 0; k < n; k++) d[k] = Math.round(T.depth[k] * 255);
-      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, d: b64enc(d), r: b64enc(T.rock), s: T.streams };
+      const sl = new Uint8Array(n); for (let k = 0; k < n; k++) sl[k] = Math.round(clamp(T.silt[k], 0, 1) * 255);
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, d: b64enc(d), r: b64enc(T.rock), sl: b64enc(sl), lv: T.level, s: T.streams };
     };
     T.load = (o) => {
       try {
@@ -196,6 +201,8 @@
         const d = b64dec(o.d), r = b64dec(o.r);
         if (d.length !== n || r.length !== n) return false;
         for (let k = 0; k < n; k++) { T.depth[k] = d[k] / 255; T.rock[k] = r[k] ? 1 : 0; }
+        if (o.sl) { const sl = b64dec(o.sl); if (sl.length === n) for (let k = 0; k < n; k++) T.silt[k] = sl[k] / 255; }
+        T.level = typeof o.lv === 'number' ? clamp(o.lv, 0.3, 1) : 1;
         T.streams = Array.isArray(o.s) ? o.s.filter((s) => Array.isArray(s.pts) && s.pts.length >= 4).map((s) => ({ pts: s.pts.map(Number), w: clamp(+s.w || 30, 12, 160) })) : [];
         T.recomputeFlow(); T.version++;
         return true;
@@ -205,15 +212,17 @@
     T.inherit = (o) => {
       for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
         const x = T.x0 + (i + 0.5) * TILE, y = T.y0 + (j + 0.5) * TILE, q = o.tileIdx(x, y);
-        if (q >= 0 && o.inUnion(x, y)) { T.depth[j * T.cols + i] = o.depth[q]; T.rock[j * T.cols + i] = o.rock[q]; }
+        if (q >= 0 && o.inUnion(x, y)) { T.depth[j * T.cols + i] = o.depth[q]; T.rock[j * T.cols + i] = o.rock[q]; T.silt[j * T.cols + i] = o.silt[q]; }
       }
+      T.level = o.level;
       T.streams = o.streams.slice(); T.recomputeFlow(); T.version++;
     };
+    T.siltBytes = () => { const b = new Uint8Array(n); for (let k = 0; k < n; k++) b[k] = Math.round(clamp(T.silt[k], 0, 1) * 255); return b; };
     // compact copy for renderers
     T.forRender = () => {
       const d = new Uint8Array(n), qx = new Int8Array(n), qy = new Int8Array(n);
       for (let k = 0; k < n; k++) { d[k] = Math.round(T.depth[k] * 255); qx[k] = clamp(Math.round(T.fx[k]), -127, 127); qy[k] = clamp(Math.round(T.fy[k]), -127, 127); }
-      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), fx: qx, fy: qy, streams: T.streams };
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), fx: qx, fy: qy, streams: T.streams, level: T.level, silt: T.siltBytes() };
     };
     return T;
   }
@@ -221,7 +230,8 @@
   function fromRender(o, rects) {
     const n = o.cols * o.rows, depth = new Float32Array(n), fx = new Float32Array(n), fy = new Float32Array(n);
     for (let k = 0; k < n; k++) { depth[k] = o.depth[k] / 255; fx[k] = o.fx[k]; fy[k] = o.fy[k]; }
-    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), fx, fy, streams: o.streams, version: o.version });
+    const silt = new Float32Array(n); if (o.silt) for (let k = 0; k < n; k++) silt[k] = o.silt[k] / 255;
+    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), fx, fy, streams: o.streams, version: o.version, silt, level: o.level == null ? 1 : o.level });
     return T;
   }
 
