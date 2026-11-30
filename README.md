@@ -37,21 +37,66 @@ watch it live on its own.
 
 ## Install
 
-Requires [Node.js](https://nodejs.org). [Git](https://git-scm.com) is needed for updates.
+Requires [Node.js](https://nodejs.org) (v18 or newer). [Git](https://git-scm.com) is needed to clone and update.
 
-**Windows:** double-click `run.bat`. It checks for updates, installs what's needed and launches.
+### Windows (quick)
 
-**macOS / Linux:**
+Clone or download the repo, then double-click `run.bat`. It checks for updates, installs what's needed and launches.
+
+### Manual install (any OS)
+
+First-time setup:
+
+```bash
+git clone https://github.com/si-oppy/ascii-garden.git
+```
+
+```bash
+cd ascii-garden
+```
 
 ```bash
 npm install
 ```
 
+Launch:
+
 ```bash
 npm start
 ```
 
-**Lively Wallpaper / Wallpaper Engine / browser:** the `web/` folder is a standalone web wallpaper.
+Other ways to launch:
+
+```bash
+npm run interact
+```
+(starts with the pond in front and the toolbar open)
+
+```bash
+npm run web
+```
+(serves the browser version at http://localhost:8080)
+
+Update to the latest version (close the app first; your pond is saved separately and is kept):
+
+```bash
+git pull
+```
+
+```bash
+npm install
+```
+
+**Troubleshooting:** if `npm start` says *"Electron failed to install correctly"*, your npm version blocked
+Electron's download step. Fetch it manually, then start again:
+
+```bash
+node node_modules/electron/install.js
+```
+
+### Lively Wallpaper / Wallpaper Engine / browser
+
+The `web/` folder is a standalone web wallpaper (also attached to each release as a zip).
 In Lively, add the `web` folder (use *Span across screens* for multiple monitors). In Wallpaper Engine,
 import `web/index.html`. Or just open `web/index.html` in a browser.
 
