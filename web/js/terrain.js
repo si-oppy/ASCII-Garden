@@ -144,7 +144,7 @@
     };
     T.addStream = (pts, w) => {
       if (!pts || pts.length < 4) return;
-      w = clamp(w || 30, 12, 160);
+      w = clamp(w || 30, 12, 280);
       T.streams.push({ pts: pts.map(Math.round), w });
       forSegments(pts, w * 0.75, (k, q) => { if (T.inUnion(T.x0 + (k % T.cols + 0.5) * TILE, T.y0 + (Math.floor(k / T.cols) + 0.5) * TILE)) { T.depth[k] = Math.max(T.depth[k], 0.3 + 0.2 * (1 - q)); T.rock[k] = 0; } });
       flowDirty = true; T.version++;
@@ -203,7 +203,7 @@
         for (let k = 0; k < n; k++) { T.depth[k] = d[k] / 255; T.rock[k] = r[k] ? 1 : 0; }
         if (o.sl) { const sl = b64dec(o.sl); if (sl.length === n) for (let k = 0; k < n; k++) T.silt[k] = sl[k] / 255; }
         T.level = typeof o.lv === 'number' ? clamp(o.lv, 0.3, 1) : 1;
-        T.streams = Array.isArray(o.s) ? o.s.filter((s) => Array.isArray(s.pts) && s.pts.length >= 4).map((s) => ({ pts: s.pts.map(Number), w: clamp(+s.w || 30, 12, 160) })) : [];
+        T.streams = Array.isArray(o.s) ? o.s.filter((s) => Array.isArray(s.pts) && s.pts.length >= 4).map((s) => ({ pts: s.pts.map(Number), w: clamp(+s.w || 30, 12, 280) })) : [];
         T.recomputeFlow(); T.version++;
         return true;
       } catch (e) { return false; }

@@ -11,7 +11,9 @@
   const PI = Math.PI;
   const wrap = (a) => { while (a > PI) a -= 2 * PI; while (a < -PI) a += 2 * PI; return a; };
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  const PERCH = { lily: 0.32, lotus: 0.22, poppy: 0.3, hyacinth: 0.3, lettuce: 0.3, stone: 0.3 };
+  const PERCH = { lily: 0.32, lotus: 0.22, poppy: 0.3, hyacinth: 0.3, lettuce: 0.3, stone: 0.3, boulder: 0.28, flagstone: 0.35, fallentree: 0.08, limb: 0.1 };
+  const BASK = { stone: 26, boulder: 0, flagstone: 0, fallentree: 0, limb: 0 }; // turtles haul out on these (min size)
+  const COVER = { stone: 1, boulder: 1, flagstone: 1, roots: 1, brush: 1, fallentree: 1, limb: 1, pebbles: 1 }; // crawfish hide here
   const TALL = { cattail: 1, reed: 1, papyrus: 1, iris: 1, horsetail: 1, lotus: 1 };
   const FROGS = ['greenfrog', 'leopardfrog', 'bullfrog'];
 
@@ -120,7 +122,7 @@
         if (c.timer <= 0) { // go bask: nearest free stone, else the bank
           let best = null, bd = Infinity, log = null;
           for (const p of st.plants) {
-            if (p.type !== 'stone' || p.size < 26) continue;
+            if (BASK[p.type] == null || p.size < BASK[p.type]) continue;
             if (st.critters.some((o) => o !== c && o.code === 1 && o.target && o.target.pid === p.id)) continue;
             const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < bd) { bd = d; best = p; }
           }
@@ -129,7 +131,8 @@
             if (st.critters.some((o) => o !== c && o.code === 1 && o.target && o.target.did === d.id)) continue;
             const q = Math.hypot(d.x - c.x, d.y - c.y) * 0.8; if (q < bd) { bd = q; best = null; log = d; }
           }
-          c.target = log ? { x: log.x, y: log.y, did: log.id } : best ? { x: best.x, y: best.y, pid: best.id } : bankSpot(c, sz * 0.25);
+          const along = best && (best.type === 'fallentree' || best.type === 'limb') ? best.size * rand(-0.1, 0.3) : 0; // a spot along the trunk
+          c.target = log ? { x: log.x, y: log.y, did: log.id } : best ? { x: best.x + Math.cos(best.rot) * along, y: best.y + Math.sin(best.rot) * along, pid: best.id } : bankSpot(c, sz * 0.25);
           if (c.target) { c.state = 1; c.seekT = 0; } else c.timer = 30;
         }
       }
@@ -373,12 +376,46 @@
       c.speed *= Math.exp(-dt * 1.2);
       c.x += Math.cos(c.heading) * c.speed * dt; c.y += Math.sin(c.heading) * c.speed * dt;
       relocateIfLost(c);
-      if (c.age > c.life && st.critters.length < MAX_CRIT) { // metamorphosis!
+      if (c.age > c.life && st.critters.length < MAX_CRIT) { // metamorphosis! (most tadpoles never make it)
         c.dead = true;
+        if (rng() < 0.6 || count(2) >= 8 * ctx.scale()) return;
         const kind = FROGS[c.v % 3], sp = S.critterById[kind];
         const fr = make(kind, { x: c.x, y: c.y, size: sp.size[0] * 0.42, adult: rand(sp.size[0], sp.size[1]) });
         fr.state = 2; fr.timer = 5; st.critters.push(fr); ctx.changed();
       }
+    }
+    // crawfish: walk the bottom, scavenge food and dead fish, graze detritus, hide under cover by day
+    function stepCrawfish(c, dt, night) {
+      const sz = c.size;
+      c.phase += dt * (c.speed > 2 ? 7 : 0.8);
+      if (c.fleeT > 0) { // tail-flip backwards
+        c.fleeT -= dt;
+        const nx = c.x - Math.cos(c.heading) * 120 * dt, ny = c.y - Math.sin(c.heading) * 120 * dt;
+        if (ctx.inWater(nx, ny, 0, 0.05)) { c.x = nx; c.y = ny; }
+        c.speed = 120; return;
+      }
+      for (const f of st.fish) if (!f.dead && f.size > 110 && Math.abs(f.x - c.x) < 70 && Math.abs(f.y - c.y) < 70 && Math.hypot(f.x - c.x, f.y - c.y) < 55 && rng() < dt * 3) {
+        c.heading = Math.atan2(f.y - c.y, f.x - c.x); c.fleeT = 0.4; return;
+      }
+      let tx = null, ty = null, want = 11, best = null, bd = 260;
+      for (const fd of st.food) { const d = Math.hypot(fd.x - c.x, fd.y - c.y); if (d < bd) { bd = d; best = fd; } }
+      for (const f of st.fish) if (f.dead) { const d = Math.hypot(f.x - c.x, f.y - c.y); if (d < bd) { bd = d; best = f; } }
+      if (best) {
+        tx = best.x; ty = best.y;
+        if (bd < sz * 0.5 + 6) { want = 0; if (best.species) best.decay = Math.min(1, best.decay + 0.003 * dt); else st.food.splice(st.food.indexOf(best), 1); }
+      } else if (!night) {
+        let cv = null, cd = 420;
+        for (const p of st.plants) if (COVER[p.type]) { const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < cd) { cd = d; cv = p; } }
+        if (cv) { const a = (c.seed % 628) / 100, r = cv.size * 0.35; tx = cv.x + Math.cos(a) * r; ty = cv.y + Math.sin(a) * r; if (Math.hypot(tx - c.x, ty - c.y) < 10) want = 0; }
+      }
+      if (tx == null) { // forage in the sludge
+        c.heading = wrap(c.heading + N.noise1(c.seed + st.time * 0.2) * 1.5 * dt);
+        if (ctx.eatSilt) ctx.eatSilt(c.x, c.y, 0.00003 * dt);
+      } else c.heading = wrap(c.heading + clamp(wrap(Math.atan2(ty - c.y, tx - c.x) - c.heading), -2 * dt, 2 * dt));
+      c.speed += (want - c.speed) * Math.min(1, dt * 3);
+      const nx = c.x + Math.cos(c.heading) * c.speed * dt, ny = c.y + Math.sin(c.heading) * c.speed * dt;
+      if (ctx.inWater(nx, ny, 4, 0.05)) { c.x = nx; c.y = ny; } else c.heading = wrap(c.heading + 1.5);
+      relocateIfLost(c);
     }
     function stepSpawn(c, dt) {
       c.age += dt; c.a = clamp(c.age / 80, 0, 1);
@@ -398,7 +435,7 @@
         if (f.hunger < 0.3 || f.size < 60) continue;
         const reach = f.size * 0.1 + 8;
         for (const c of st.critters) {
-          if (c.dead || !((c.code === 3 && f.depth < 0.4) || (c.code === 7 && f.hunger > 0.75))) continue;
+          if (c.dead || !((c.code === 3 && f.depth < 0.4) || (c.code === 7 && f.hunger > 0.75) || (c.code === 9 && c.size < 24 && f.size > 150 && f.hunger > 0.5))) continue;
           if (Math.abs(c.x - f.x) < reach && Math.abs(c.y - f.y) < reach && rng() < dt * 3) {
             c.dead = true; f.hunger = Math.max(0, f.hunger - 0.12); ctx.addRipple(c.x, c.y, 0.45, 60);
           }
@@ -427,6 +464,15 @@
       if (count(3) < 7 * sc && rng() < 0.12) add('strider');
       if (count(4) < 3 && rng() < 0.015) addGroup('whirligig', ctx.randomWaterPoint(ctx.bankPx() + 60));
       if (count(5) < 2.5 * sc && rng() < 0.03) { const p = edgeArrival(), c = add('dragonfly', p); if (c) c.target = ctx.randomWaterPoint(ctx.bankPx() + 60); }
+      // crawfish move in on their own when the water suits them and there is cover (streams preferred)
+      if (count(9) < 5 * sc && rng() < 0.01 && ctx.suits && ctx.suits('crawfish')) {
+        const cover = st.plants.filter((p) => COVER[p.type]);
+        const streams = (st.terrain && st.terrain.streams) || [];
+        let p = null;
+        if (streams.length && rng() < 0.5) { const s0 = streams[Math.floor(rng() * streams.length)], k = Math.floor(rng() * (s0.pts.length / 2)) * 2; p = { x: s0.pts[k], y: s0.pts[k + 1] }; }
+        else if (cover.length) { const q = cover[Math.floor(rng() * cover.length)]; p = { x: q.x + rand(-20, 20), y: q.y + rand(-20, 20) }; }
+        if (p && ctx.inWater(p.x, p.y, 4, 0.08)) add('crawfish', p);
+      }
       const sn = st.critters.filter((c) => c.code === 6);
       if (sn.length >= 2 && sn.length < 7 * sc && rng() < 0.004) { const m = sn[Math.floor(rng() * sn.length)]; add('snail', { x: m.x + rand(-15, 15), y: m.y + rand(-15, 15) }); }
     }
@@ -483,9 +529,10 @@
           case 6: stepSnail(c, dt, t); break;
           case 7: stepTadpole(c, dt); break;
           case 8: stepSpawn(c, dt); break;
+          case 9: stepCrawfish(c, dt, night); break;
         }
         // health: species tolerances against the water quality
-        if (c.code === 1 || c.code === 2 || c.code === 6 || c.code === 7) {
+        if (c.code === 1 || c.code === 2 || c.code === 6 || c.code === 7 || c.code === 9) {
           if (ctx.critHealth(c, dt) <= 0) {
             c.dead = true; ctx.waste(0.02);
             const sp = S.critterById[c.kind];
@@ -494,7 +541,7 @@
           }
         }
         // drift with the current
-        const k = c.code === 3 || c.code === 4 || c.code === 7 ? 0.85 : c.code === 2 && c.state === 2 ? 0.5 : c.code === 1 && c.state !== 2 ? 0.3 : c.code === 6 ? 0.05 : 0;
+        const k = c.code === 3 || c.code === 4 || c.code === 7 ? 0.85 : c.code === 2 && c.state === 2 ? 0.5 : c.code === 1 && c.state !== 2 ? 0.3 : c.code === 6 || c.code === 9 ? 0.05 : 0;
         if (k) { ctx.flowAt(c.x, c.y, FL); const nx = c.x + FL[0] * k * dt, ny = c.y + FL[1] * k * dt; if (ctx.inWater(nx, ny, 0, 0.03)) { c.x = nx; c.y = ny; } }
       }
       predation(dt);

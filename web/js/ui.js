@@ -84,7 +84,7 @@
           const b = btn(`[${n}]`, () => setState({ netMode: k, tool: 'net' })); b.title = d; b.classList.toggle('active', state.netMode === k); row.appendChild(b);
         }
         panel.appendChild(row);
-        if (state.netMode === 'vacuum') panel.appendChild(slider('Nozzle size', 20, 300, 5, state.brushSize, (v) => v + 'px', (v) => setState({ brushSize: v })));
+        if (state.netMode === 'vacuum') panel.appendChild(slider('Nozzle size', 20, 600, 5, state.brushSize, (v) => v + 'px', (v) => setState({ brushSize: v })));
         const leg = document.createElement('div'); leg.className = 'muted';
         leg.textContent = state.netMode === 'skim' ? 'Also thins out overgrown duckweed. Leaves and twigs sink and rot, using up oxygen. Dead fish release ammonia. Driftwood logs are left alone (remove them with the Remove tool).' : 'Sludge (brown patches) releases nutrients that feed algae, uses oxygen, and turns into toxic hydrogen sulfide when oxygen runs out.';
         panel.appendChild(leg);
@@ -136,7 +136,7 @@
           grid.appendChild(b);
         }
         panel.appendChild(grid);
-        panel.appendChild(slider('Brush size', 20, 300, 5, state.brushSize, (v) => v + 'px', (v) => setState({ brushSize: v })));
+        panel.appendChild(slider('Brush size', 20, 600, 5, state.brushSize, (v) => v + 'px', (v) => setState({ brushSize: v })));
         const row = document.createElement('div'); row.className = 'row';
         row.insertAdjacentHTML('beforeend', '<label>Reshape pond</label>');
         for (const [k, n] of [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['full', 'Full screen']]) row.appendChild(btn(`[${n}]`, () => { if (confirm('Reshape the whole pond (' + n.toLowerCase() + ')? Plants and fish stay.')) o.cmd({ type: 'terrainPreset', size: k }); }));

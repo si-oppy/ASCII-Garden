@@ -56,7 +56,7 @@
   };
   P.drawCritters = function (list, layer) {
     for (const c of list) {
-      const L = c.code === 6 || c.code === 7 ? 'under'
+      const L = c.code === 6 || c.code === 7 || c.code === 9 ? 'under'
         : c.code === 3 || c.code === 4 || c.code === 8 || (c.code === 2 && c.state === 2) ? 'surface'
         : (c.code === 1 && c.state === 2) || c.code === 2 || c.code === 5 ? 'above' : 'fish';
       if (L === layer) this.drawCritter(c);
@@ -72,6 +72,7 @@
       case 6: return this.critSnail(c);
       case 7: return this.critTadpole(c);
       case 8: return this.critSpawn(c);
+      case 9: return this.critCrawfish(c);
     }
   };
   // tinted colour helper: lit, highlighted when selected, blended toward water

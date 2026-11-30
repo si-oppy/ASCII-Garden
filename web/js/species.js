@@ -9,6 +9,7 @@
   const WHITE = [238, 234, 224], RED = [218, 62, 32], BLACK = [28, 28, 34], GOLD = [236, 182, 70];
   const ORANGE = [246, 128, 30], BLUE = [86, 126, 190], SLATE = [128, 156, 180], BRONZE = [158, 112, 66];
 
+  const mul3 = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const frac = (x) => x - Math.floor(x);
   // soft threshold: returns 0..1
@@ -64,6 +65,41 @@
     { id: 'orfe', name: 'Golden Orfe', len: [104, 156], width: 0.1, bodyFrac: 0.8, tail: 0.11, speed: 95, turn: 2.6, school: 0.9,
       fin: [250, 170, 90], finAlpha: 0.5,
       pattern: (s, side) => mix([250, 150, 50], [255, 210, 140], st(Math.abs(side), 0.4, 1)) },
+    // stream and wild fish. current: how strongly they seek out flowing water (0..1)
+    { id: 'minnow', name: 'Rosy Red Minnow', len: [32, 46], width: 0.12, bodyFrac: 0.78, tail: 0.13, speed: 72, turn: 2.8, school: 0.95, current: 0.1,
+      fin: [240, 170, 150], finAlpha: 0.5,
+      pattern: (s, side) => mul3(mix([232, 132, 104], [250, 204, 176], st(Math.abs(side), 0.3, 1)), Math.abs(side) < 0.22 ? 0.85 : 1) },
+    { id: 'dace', name: 'Blacknose Dace', len: [45, 72], width: 0.1, bodyFrac: 0.8, tail: 0.12, speed: 90, turn: 2.6, school: 0.6, current: 0.85,
+      fin: [200, 196, 170], finAlpha: 0.45,
+      pattern: (s, side) => { const a = Math.abs(side); return a < 0.45 ? [112, 112, 72] : a < 0.75 ? [44, 42, 36] : [206, 204, 192]; } },
+    { id: 'chub', name: 'Creek Chub', len: [80, 150], width: 0.13, bodyFrac: 0.8, tail: 0.12, speed: 76, turn: 2.0, school: 0.3, current: 0.5,
+      fin: [190, 180, 150], finAlpha: 0.45,
+      pattern: (s, side) => { const a = Math.abs(side); return a < 0.5 ? [124, 126, 92] : a < 0.65 ? [86, 86, 70] : [210, 210, 200]; } },
+    { id: 'browntrout', name: 'Brown Trout', len: [130, 230], width: 0.12, bodyFrac: 0.8, tail: 0.12, speed: 86, turn: 1.8, school: 0, current: 1,
+      fin: [200, 160, 100], finAlpha: 0.55,
+      pattern: (s, side, sd) => {
+        const a = Math.abs(side);
+        if (n3(s * 15, side * 5, sd) > 0.36) return a > 0.5 && n3(s * 9, side * 4, sd + 5) > 0.3 ? [196, 62, 40] : [58, 40, 28];
+        return mix([170, 132, 74], [226, 196, 128], st(a, 0.3, 1));
+      } },
+    { id: 'rainbowtrout', name: 'Rainbow Trout', len: [130, 230], width: 0.12, bodyFrac: 0.8, tail: 0.12, speed: 86, turn: 1.8, school: 0, current: 0.9,
+      fin: [190, 180, 170], finAlpha: 0.5,
+      pattern: (s, side, sd) => {
+        const a = Math.abs(side);
+        if (n3(s * 17, side * 6, sd) > 0.4) return [32, 34, 32];
+        return a < 0.45 ? [100, 122, 100] : a < 0.8 ? [212, 112, 124] : [214, 216, 212];
+      } },
+    { id: 'shiner', name: 'Golden Shiner', len: [60, 105], width: 0.13, bodyFrac: 0.8, tail: 0.12, speed: 70, turn: 2.4, school: 0.85, current: 0.15,
+      fin: [230, 200, 140], finAlpha: 0.45,
+      pattern: (s, side) => mix([206, 176, 104], [242, 232, 192], st(Math.abs(side), 0.3, 1)) },
+    { id: 'pumpkinseed', name: 'Pumpkinseed Sunfish', len: [60, 100], width: 0.22, bodyFrac: 0.82, tail: 0.11, speed: 46, turn: 2.4, school: 0.1, current: 0,
+      fin: [170, 150, 100], finAlpha: 0.55,
+      pattern: (s, side, sd) => {
+        const a = Math.abs(side);
+        if (s > 0.14 && s < 0.22 && a > 0.55) return [206, 56, 40];           // red ear flap
+        if (frac(s * 9 + n3(s * 5, side * 3, sd) * 0.8) < 0.14 && s < 0.4) return [84, 148, 176]; // blue cheek lines
+        return n3(s * 8, side * 4, sd + 2) > 0.25 ? [222, 142, 60] : [146, 130, 78];
+      } },
   ];
 
   // kind: floating (drawn above fish), emergent (above everything, fish avoid),
@@ -83,6 +119,14 @@
     { id: 'eelgrass', name: 'Eelgrass', kind: 'submerged', size: [60, 110], icon: ')()' },
     { id: 'hornwort', name: 'Hornwort', kind: 'submerged', size: [36, 60], icon: '*}*' },
     { id: 'stone', name: 'Stone', kind: 'decor', size: [26, 60], solid: 0.9, icon: '(O)' },
+    { id: 'boulder', name: 'Boulder', kind: 'decor', size: [70, 120], solid: 0.45, icon: '(@)' },
+    { id: 'flagstone', name: 'Flagstone', kind: 'decor', size: [40, 70], solid: 0.35, icon: '[_]' },
+    { id: 'pebbles', name: 'Pebble bed', kind: 'submerged', size: [50, 110], icon: 'o.o' },
+    { id: 'roots', name: 'Tree roots', kind: 'decor', size: [90, 170], icon: '\\Y/' },
+    { id: 'brush', name: 'Brush pile', kind: 'decor', size: [80, 150], icon: '#X#' },
+    { id: 'shrub', name: 'Shrub', kind: 'decor', size: [70, 130], icon: '@@@' },
+    { id: 'fallentree', name: 'Fallen tree', kind: 'decor', size: [280, 480], icon: '=<<' },
+    { id: 'limb', name: 'Fallen limb', kind: 'decor', size: [110, 200], icon: '-<' },
   ];
 
   // Wildlife. code = renderer/behaviour family, v = colour variant (random when omitted).
@@ -97,6 +141,7 @@
     { id: 'dragonfly', name: 'Dragonfly', code: 5, size: [36, 44], icon: '-|-', desc: 'hunts, perches on reeds' },
     { id: 'snail', name: 'Pond Snail', code: 6, v: 0, size: [10, 14], icon: '@-', desc: 'grazes the bottom' },
     { id: 'tadpole', name: 'Tadpoles', code: 7, v: 0, size: [7, 9], group: 6, icon: 'o~', desc: 'grow into frogs' },
+    { id: 'crawfish', name: 'Crawfish', code: 9, v: 0, size: [20, 32], icon: '>E<', desc: 'bottom scavenger, likes rocks and clean water' },
     { id: 'spawn', name: 'Frogspawn', code: 8, v: 0, size: [14, 18], icon: 'ooo', desc: 'hatches into tadpoles' },
   ];
   const critterById = {}; critters.forEach((c) => (critterById[c.id] = c));

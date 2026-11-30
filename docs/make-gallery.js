@@ -70,6 +70,7 @@ const S = require('../web/js/species.js');
     snail: [`for (let k = 0; k < 3; k++) s.command({ type: 'addCritter', species: 'snail', x: CX - 25 + k * 25, y: CY + (k % 2) * 16 });`, 140, 90],
     tadpole: [`s.command({ type: 'addCritter', species: 'tadpole', x: CX, y: CY }); st.critters.forEach((c) => (c.size = 10));`, 160, 100],
     spawn: [`s.command({ type: 'addCritter', species: 'spawn', x: CX, y: CY });`, 120, 80],
+    crawfish: [`for (let k = 0; k < 2; k++) s.command({ type: 'addCritter', species: 'crawfish', x: CX - 25 + k * 50, y: CY + k * 10 }); st.critters.forEach((c, k) => { c.size = 30; c.heading = -0.5 + k * 2.5; c.speed = 0; });`, 170, 110],
   };
   for (const c of S.critters) await shot('wild-' + c.id, crit[c.id][0], crit[c.id][1], crit[c.id][2]);
   const items = {

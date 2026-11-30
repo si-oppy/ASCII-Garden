@@ -1,10 +1,10 @@
 # ASCII Garden: species gallery
 
-Every fish, animal, plant and pond item, in both render styles (switch in **Settings, Render style**).
+Every fish, animal, plant, decoration and pond item, in both render styles (switch in **Settings, Render style**). In pixel art, decorations are pixel stacked so they stand up from the water.
 
 [Back to README](../README.md)
 
-## Fish (11)
+## Fish (18)
 
 | | ASCII | Pixel art |
 |:--|:-:|:-:|
@@ -19,8 +19,15 @@ Every fish, animal, plant and pond item, in both render styles (switch in **Sett
 | **Comet**<br><sub>Slim red-and-white fish with a long, flowing tail.</sub> | <img src="gallery/ascii/fish-comet.png" width="300"> | <img src="gallery/pixel/fish-comet.png" width="300"> |
 | **Shubunkin**<br><sub>Calico: blue, orange and black, with a long tail.</sub> | <img src="gallery/ascii/fish-shubunkin.png" width="300"> | <img src="gallery/pixel/fish-shubunkin.png" width="300"> |
 | **Golden Orfe**<br><sub>Fast golden fish that swims in tight schools.</sub> | <img src="gallery/ascii/fish-orfe.png" width="300"> | <img src="gallery/pixel/fish-orfe.png" width="300"> |
+| **Rosy Red Minnow**<br><sub>Tiny pink-orange schooling fish. Very hardy.</sub> | <img src="gallery/ascii/fish-minnow.png" width="300"> | <img src="gallery/pixel/fish-minnow.png" width="300"> |
+| **Blacknose Dace**<br><sub>Small stream fish with a dark side stripe. Seeks out current.</sub> | <img src="gallery/ascii/fish-dace.png" width="300"> | <img src="gallery/pixel/fish-dace.png" width="300"> |
+| **Creek Chub**<br><sub>Olive-silver stream fish. Likes moving water.</sub> | <img src="gallery/ascii/fish-chub.png" width="300"> | <img src="gallery/pixel/fish-chub.png" width="300"> |
+| **Brown Trout**<br><sub>Spotted gold-brown stream fish. Needs cold, oxygen-rich, flowing water.</sub> | <img src="gallery/ascii/fish-browntrout.png" width="300"> | <img src="gallery/pixel/fish-browntrout.png" width="300"> |
+| **Rainbow Trout**<br><sub>Silver with a pink band and black spots. Needs cold, clean, flowing water.</sub> | <img src="gallery/ascii/fish-rainbowtrout.png" width="300"> | <img src="gallery/pixel/fish-rainbowtrout.png" width="300"> |
+| **Golden Shiner**<br><sub>Golden schooling fish of quiet ponds.</sub> | <img src="gallery/ascii/fish-shiner.png" width="300"> | <img src="gallery/pixel/fish-shiner.png" width="300"> |
+| **Pumpkinseed Sunfish**<br><sub>Deep-bodied sunfish with an orange belly, blue cheek lines and a red ear spot.</sub> | <img src="gallery/ascii/fish-pumpkinseed.png" width="300"> | <img src="gallery/pixel/fish-pumpkinseed.png" width="300"> |
 
-## Wildlife (11)
+## Wildlife (12)
 
 | | ASCII | Pixel art |
 |:--|:-:|:-:|
@@ -34,6 +41,7 @@ Every fish, animal, plant and pond item, in both render styles (switch in **Sett
 | **Dragonfly**<br><sub>Hovers, darts, perches on reeds, and dips to lay eggs. Visitors come and go. Frogs catch them.</sub> | <img src="gallery/ascii/wild-dragonfly.png" width="300"> | <img src="gallery/pixel/wild-dragonfly.png" width="300"> |
 | **Pond Snail**<br><sub>Grazes slowly along the pond bottom. Multiplies over time.</sub> | <img src="gallery/ascii/wild-snail.png" width="300"> | <img src="gallery/pixel/wild-snail.png" width="300"> |
 | **Tadpoles**<br><sub>Wriggles in small schools. Grows into a froglet after a few minutes.</sub> | <img src="gallery/ascii/wild-tadpole.png" width="300"> | <img src="gallery/pixel/wild-tadpole.png" width="300"> |
+| **Crawfish**<br><sub>Walks the bottom scavenging food, dead fish and sludge. Hides under rocks and wood by day. Moves in on its own when the water is clean and there is cover.</sub> | <img src="gallery/ascii/wild-crawfish.png" width="300"> | <img src="gallery/pixel/wild-crawfish.png" width="300"> |
 | **Frogspawn**<br><sub>Frog eggs. Hatches into tadpoles.</sub> | <img src="gallery/ascii/wild-spawn.png" width="300"> | <img src="gallery/pixel/wild-spawn.png" width="300"> |
 
 ## Plants (14)
@@ -55,6 +63,19 @@ Every fish, animal, plant and pond item, in both render styles (switch in **Sett
 | **Hornwort <sub>(Submerged)</sub>**<br><sub>Bushy submerged plant. Drawn under the fish.</sub> | <img src="gallery/ascii/plant-hornwort.png" width="300"> | <img src="gallery/pixel/plant-hornwort.png" width="300"> |
 | **Stone <sub>(Decor)</sub>**<br><sub>Mossy rock. Turtles climb onto it to bask.</sub> | <img src="gallery/ascii/plant-stone.png" width="300"> | <img src="gallery/pixel/plant-stone.png" width="300"> |
 
+## Stones and wood (8)
+
+| | ASCII | Pixel art |
+|:--|:-:|:-:|
+| **Boulder**<br><sub>Big rock, raised in pixel art. Turtles bask on it and it protects the bank.</sub> | <img src="gallery/ascii/plant-boulder.png" width="300"> | <img src="gallery/pixel/plant-boulder.png" width="300"> |
+| **Flagstone**<br><sub>Flat stepping stone. Frogs and turtles sit on it.</sub> | <img src="gallery/ascii/plant-flagstone.png" width="300"> | <img src="gallery/pixel/plant-flagstone.png" width="300"> |
+| **Tree roots**<br><sub>Tree roots reaching into the water from the bank. Hold the bank and shelter crawfish.</sub> | <img src="gallery/ascii/plant-roots.png" width="300"> | <img src="gallery/pixel/plant-roots.png" width="300"> |
+| **Brush pile**<br><sub>A tangle of fallen branches: cover for small fish and crawfish.</sub> | <img src="gallery/ascii/plant-brush.png" width="300"> | <img src="gallery/pixel/plant-brush.png" width="300"> |
+| **Shrub**<br><sub>Bank bush. Its roots stop erosion.</sub> | <img src="gallery/ascii/plant-shrub.png" width="300"> | <img src="gallery/pixel/plant-shrub.png" width="300"> |
+| **Fallen tree**<br><sub>A whole tree fallen from the bank into the pond, with its root plate. Turtles bask along the trunk.</sub> | <img src="gallery/ascii/plant-fallentree.png" width="300"> | <img src="gallery/pixel/plant-fallentree.png" width="300"> |
+| **Fallen limb**<br><sub>A big fallen branch. Turtles and frogs climb onto it.</sub> | <img src="gallery/ascii/plant-limb.png" width="300"> | <img src="gallery/pixel/plant-limb.png" width="300"> |
+| **Pebble bed**<br><sub>A bed of small stones on the bottom. Crawfish hide in it.</sub> | <img src="gallery/ascii/plant-pebbles.png" width="300"> | <img src="gallery/pixel/plant-pebbles.png" width="300"> |
+
 ## Pond items (7)
 
 | | ASCII | Pixel art |
@@ -67,11 +88,12 @@ Every fish, animal, plant and pond item, in both render styles (switch in **Sett
 | **UV clarifier**<br><sub>Kills the floating algae that turns water green.</sub> | <img src="gallery/ascii/item-uv.png" width="300"> | <img src="gallery/pixel/item-uv.png" width="300"> |
 | **Dead fish**<br><sub>Floats belly-up, drifts and rots, releasing ammonia. Other fish pick at it. Net it out quickly.</sub> | <img src="gallery/ascii/item-dead.png" width="300"> | <img src="gallery/pixel/item-dead.png" width="300"> |
 
+
 ## The ecosystem
 
 - **Frog life cycle:** adult frogs on pads lay spawn, which hatches into tadpoles, which become froglets that grow into adults.
 - **Fish breeding:** well-fed fish produce fry, which grow into adults.
-- **Food chain:** fish hunt water striders and (when very hungry) tadpoles; frogs catch dragonflies and striders.
+- **Food chain:** fish hunt water striders, small crawfish and (when very hungry) tadpoles; frogs catch dragonflies and striders; crawfish scavenge.
 - **Visitors:** water striders, whirligig beetles and dragonflies arrive and leave on their own.
 - **Plants:** duckweed regrows and spreads while fish and turtles graze it; lily pads spread; flowers open and close.
 - Turn it all off with **Settings, Living ecosystem**.

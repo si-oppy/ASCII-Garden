@@ -44,7 +44,9 @@ watch the water tests. Turtles bask on driftwood.
 
 ## Features
 
-- **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size)
+- **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size). Pixel art uses **pixel stacking**:
+  banks rise above the water, and rocks, logs, fallen trees, shrubs and tall plants are built from stacked layers with
+  cast shadows, so they read as solid 3D shapes
 - **Pond management sim:** a new pond starts neglected (green water, sludge, low water, rotting leaves, two
   struggling goldfish) and a step-by-step guide walks you through fixing it and explains what everything does
 - **Water chemistry:** temperature, oxygen, CO2, ammonia (and its toxic free form), nitrite, nitrate, phosphate,
@@ -65,9 +67,13 @@ watch the water tests. Turtles bask on driftwood.
   fish face into the current and food, bugs and ripples drift with it
 - **ASCII water:** depth colours, current streaks, whitewater behind rocks, light patterns on the shallow bottom,
   lapping at the shore, and wobble on everything below the surface
-- **11 fish:** seven koi varieties, goldfish, comet, shubunkin and golden orfe
-- **14 plants:** lilies, lotus, duckweed, cattails, reeds, papyrus, iris, eelgrass, stones and more
-- **Wildlife:** turtles, frogs, water striders, whirligig beetles, dragonflies, snails and tadpoles
+- **18 fish:** seven koi varieties, goldfish, comet, shubunkin, golden orfe, rosy red minnows, golden shiners and
+  pumpkinseed sunfish, plus stream fish (blacknose dace, creek chub, brown and rainbow trout) that seek out the current
+- **13 plants:** lilies, lotus, duckweed, cattails, reeds, papyrus, iris, eelgrass, hornwort and more
+- **Stones and wood:** stones, boulders, flagstones, pebble beds, tree roots, brush piles, shrubs, fallen trees and
+  fallen limbs; turtles bask on the big ones and roots and shrubs hold the banks
+- **Wildlife:** turtles, frogs, crawfish, water striders, whirligig beetles, dragonflies, snails and tadpoles;
+  crawfish move in by themselves once the water is clean and there are rocks or wood to hide under
 - **Living ecosystem:** frogs lay spawn that becomes tadpoles and then frogs, well-fed fish breed,
   predators hunt prey, plants spread and get grazed (can be turned off)
 - **Interactive:** feed, startle, plant, add or remove animals, rename and edit fish
@@ -152,12 +158,12 @@ The pond sits behind your desktop icons, and the app lives in the **system tray*
 |---|---|---|
 | `1` | Feed | Click or drag to drop food |
 | `2` | Touch | Tap to startle fish, drag to make ripples |
-| `3` | Plant | Pick a plant, click or drag to place it |
+| `3` | Plant | Pick a plant, stone or piece of wood, click or drag to place it (fallen trees and roots grow out from the nearest bank) |
 | `4` | Fish | Pick a variety, click to release it |
 | `5` | Wildlife | Pick an animal, click to release it |
 | `6` | Inspect | Click a fish or animal to rename, edit or release it |
 | `7` | Remove | Click a plant, fish or animal |
-| `8` | Shape | Dig water, fill land, deepen, make shallower, draw streams, add or remove rocks |
+| `8` | Shape | Dig water, fill land, deepen, make shallower, draw streams, add or remove rocks (brushes up to 600px) |
 | `9` | Net | Skim out leaves, twigs, dead fish and excess duckweed, or vacuum sludge |
 | `0` | Equipment | Place aerators, filters, UV clarifiers or driftwood; click a filter to clean it |
 | `W` / `G` | | Water panel (tests, treatments, time speed) / show the setup guide |

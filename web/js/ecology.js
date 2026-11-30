@@ -18,12 +18,18 @@
     frog: { t: [5, 30], doMin: 2, nh3: 0.05, no2: 0.5, no3: 120, ph: [6.3, 8.5], gh: 0, hardy: 0.9, cl: 0.01 },
     tadpole: { t: [8, 30], doMin: 3.5, nh3: 0.02, no2: 0.3, no3: 80, ph: [6.5, 8.5], gh: 0, hardy: 0.7, cl: 0.01 },
     snail: { t: [2, 32], doMin: 3, nh3: 0.05, no2: 1, no3: 150, ph: [6.8, 8.8], gh: 4, hardy: 1 },
+    trout: { t: [2, 20], doMin: 7, nh3: 0.01, no2: 0.2, no3: 50, ph: [6.5, 8.5], gh: 3, hardy: 0.7 },
+    stream: { t: [2, 26], doMin: 6, nh3: 0.02, no2: 0.4, no3: 70, ph: [6.5, 8.5], gh: 3, hardy: 0.9 },
+    minnow: { t: [2, 30], doMin: 4, nh3: 0.03, no2: 0.8, no3: 100, ph: [6.5, 8.6], gh: 2, hardy: 1.4 },
+    sunfish: { t: [4, 30], doMin: 4.5, nh3: 0.02, no2: 0.5, no3: 80, ph: [6.5, 8.5], gh: 3, hardy: 1.2 },
+    crawfish: { t: [4, 26], doMin: 5, nh3: 0.03, no2: 0.5, no3: 100, ph: [6.8, 8.6], gh: 5, hardy: 1, cl: 0.01 },
   };
-  const FISH_GROUP = { goldfish: 'goldfish', comet: 'goldfish', shubunkin: 'goldfish', orfe: 'orfe' };
+  const FISH_GROUP = { goldfish: 'goldfish', comet: 'goldfish', shubunkin: 'goldfish', orfe: 'orfe', browntrout: 'trout', rainbowtrout: 'trout',
+    dace: 'stream', chub: 'stream', minnow: 'minnow', shiner: 'minnow', pumpkinseed: 'sunfish' };
   const fishTol = (id) => TOL[FISH_GROUP[id] || 'koi'];
-  const CRIT_TOL = { 1: 'turtle', 2: 'frog', 7: 'tadpole', 6: 'snail' };
+  const CRIT_TOL = { 1: 'turtle', 2: 'frog', 7: 'tadpole', 6: 'snail', 9: 'crawfish' };
   const PLANT_W = { lily: 1, lotus: 1.5, poppy: 0.4, duckweed: 0, lettuce: 0.5, hyacinth: 0.8, cattail: 0.6, reed: 0.5, papyrus: 0.6, iris: 0.4, horsetail: 0.3, eelgrass: 1.4, hornwort: 1.8 };
-  const MARGINAL = { cattail: 1, reed: 1, papyrus: 1, iris: 1, horsetail: 1, lotus: 1 };
+  const MARGINAL = { cattail: 1, reed: 1, papyrus: 1, iris: 1, horsetail: 1, lotus: 1, roots: 1, shrub: 1, fallentree: 1, brush: 1, boulder: 1 };
 
   // readings shown in the UI: [key, label, unit, good range, warn range, digits, explanation]
   const READINGS = [
@@ -140,7 +146,7 @@
       const plantN = clamp(plantW / (25 * Vn), 0, 2.5);
       let stockW = 0;
       for (const f of st.fish) if (!f.dead) stockW += Math.pow(f.size / 150, 2.2);
-      for (const cr of st.critters) stockW += cr.code === 1 ? 1.2 : cr.code === 2 ? 0.15 : cr.code === 6 ? 0.02 : 0;
+      for (const cr of st.critters) stockW += cr.code === 1 ? 1.2 : cr.code === 2 ? 0.15 : cr.code === 6 ? 0.02 : cr.code === 9 ? 0.05 : 0;
       const stock = stockW / (20 * Vn);
       let deadW = 0; for (const f of st.fish) if (f.dead) deadW += Math.pow(f.size / 150, 2.2) * (1 - (f.decay || 0));
       let debrisW = 0; for (const d of st.debris) debrisW += d.kind === 'leaf' ? 0.02 : d.kind === 'twig' ? 0.04 : 0.02;
@@ -301,7 +307,7 @@
       const i0 = Math.max(0, Math.floor((x - R - t.x0) / t.tile)), i1 = Math.min(t.cols - 1, Math.floor((x + R - t.x0) / t.tile));
       const j0 = Math.max(0, Math.floor((y - R - t.y0) / t.tile)), j1 = Math.min(t.rows - 1, Math.floor((y + R - t.y0) / t.tile));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * t.cols + i; t.silt[k] = clamp(t.silt[k] + amt, 0, 1); }
-      siltDirty += amt;
+      siltDirty += Math.abs(amt);
     }
     function addSiltEverywhere(amt) {
       const t = T(), ld = t.levelDrop();
@@ -429,7 +435,7 @@
         }
         case 'vacuum': {
           if (!num(cm.x) || !num(cm.y)) return;
-          const r = clamp(num(cm.r) ? cm.r : 40, 10, 200);
+          const r = clamp(num(cm.r) ? cm.r : 40, 10, 300);
           const i0 = Math.max(0, Math.floor((cm.x - r - t.x0) / t.tile)), i1 = Math.min(t.cols - 1, Math.floor((cm.x + r - t.x0) / t.tile));
           const j0 = Math.max(0, Math.floor((cm.y - r - t.y0) / t.tile)), j1 = Math.min(t.rows - 1, Math.floor((cm.y + r - t.y0) / t.tile));
           let removed = 0;
@@ -536,7 +542,8 @@
     }
     function takeSiltDirty() { const d = siltDirty; siltDirty = 0; return d; }
 
-    return { step, event, fishHealth, critHealth, grazing, command, nearestRemovable, removeById, snapshotDebris, readings, serialize, load, neglected, established,
+    const suits = (key) => cachedStress('c:' + key, TOL[key]).s < 0.05; // water suits this group right now
+    return { step, event, suits, fishHealth, critHealth, grazing, command, nearestRemovable, removeById, snapshotDebris, readings, serialize, load, neglected, established,
       tutorialEvent, tutorialInfo, takeSiltDirty, addSilt, count, siltMean, volume, waste: (amt, x, y) => { st.eco.TAN += amt / volume().Vn; if (x != null) addSilt(x, y, amt * 2, 16); } };
   }
 

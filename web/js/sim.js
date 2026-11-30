@@ -39,7 +39,7 @@
     const rand = (a, b) => a + (b - a) * rng();
     st.terrain = TR.create(st.rects);
     let terr = st.terrain, terrSent = 0, terrSentT = -1, flowT = 0;
-    const FLOW = [0, 0];
+    const FLOW = [0, 0], FLOW2 = [0, 0];
 
     function inUnion(x, y) {
       for (const r of st.rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
@@ -146,7 +146,18 @@
       // currents: face upstream in strong flow (rheotaxis)
       terr.flowAt(f.x, f.y, FLOW);
       const fl = Math.hypot(FLOW[0], FLOW[1]);
-      if (fl > 12) { const k = Math.min(1, fl / 60) * 0.9; dx -= (FLOW[0] / fl) * k; dy -= (FLOW[1] / fl) * k; }
+      if (fl > 12) { const k = Math.min(1, fl / 60) * 0.9 * (1 + (spec.current || 0)); dx -= (FLOW[0] / fl) * k; dy -= (FLOW[1] / fl) * k; }
+      // stream fish look for moving water and hold station in it
+      if (spec.current && fl < 35 * spec.current) {
+        let best = fl, bx = 0, by = 0;
+        for (const d of DIRS) {
+          const px = f.x + d[0] * 90, py = f.y + d[1] * 90;
+          if (!wet(px, py, 0.1)) continue;
+          const v = Math.hypot(...terr.flowAt(px, py, FLOW2));
+          if (v > best + 4) { best = v; bx = d[0]; by = d[1]; }
+        }
+        if (bx || by) { dx += bx * spec.current * 1.6; dy += by * spec.current * 1.6; }
+      }
 
       // separation & schooling
       let sx = 0, sy = 0, ax = 0, ay = 0, cx = 0, cy = 0, nc = 0;
@@ -292,6 +303,21 @@
       };
     }
 
+    // fallen trees and roots grow out from the nearest bank into the water
+    function orientFromBank(p) {
+      for (let r = 16; r < 520; r += 16) for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
+        if (!wet(x, y, 0.02)) {
+          p.rot = a + Math.PI;
+          const reach = p.type === 'fallentree' ? p.size * 0.42 : p.type === 'roots' ? p.size * 0.2 : 0;
+          if (reach) { p.x = x + Math.cos(p.rot) * reach; p.y = y + Math.sin(p.rot) * reach; }
+          return p;
+        }
+      }
+      return p;
+    }
+    const ORIENT = { fallentree: 1, roots: 1 };
+
     function distToFish(f, x, y) {
       let best = Infinity;
       for (let i = 0; i < SPINE; i++) best = Math.min(best, Math.hypot(f.pts[i * 2] - x, f.pts[i * 2 + 1] - y));
@@ -328,6 +354,7 @@
         case 'plant': {
           if (!num(c.x) || !num(c.y) || st.plants.length >= MAX_PLANTS) return;
           const p = makePlant({ type: c.species, x: c.x, y: c.y, size: c.size });
+          if (p && ORIENT[p.type]) orientFromBank(p);
           if (p) { st.plants.push(p); addRipple(c.x, c.y, 0.4, 70); eco.tutorialEvent('plants'); if (p.type === 'hornwort' || p.type === 'eelgrass') eco.tutorialEvent('oxygenator'); changed(); }
           break;
         }
@@ -423,19 +450,22 @@
     }
 
     function populateDefault() {
-      const fishPlan = [['kohaku', 2], ['sanke', 1], ['showa', 1], ['tancho', 1], ['ogon', 1], ['asagi', 1], ['chagoi', 1], ['goldfish', 3], ['comet', 1], ['shubunkin', 2], ['orfe', 6]];
+      const fishPlan = [['kohaku', 2], ['sanke', 1], ['showa', 1], ['tancho', 1], ['ogon', 1], ['asagi', 1], ['chagoi', 1], ['goldfish', 3], ['comet', 1], ['shubunkin', 2], ['orfe', 6],
+        ['minnow', 7], ['shiner', 3], ['pumpkinseed', 1], ['dace', 3]];
       const area = st.rects.reduce((a, r) => a + r.w * r.h, 0) / (1920 * 1080);
       const scale = clamp(Math.sqrt(area), 0.6, 2.5);
       for (const [sp, n] of fishPlan) for (let i = 0; i < Math.round(n * scale); i++) st.fish.push(makeFish({ species: sp }));
-      const plantPlan = [['lily', 9], ['lotus', 2], ['duckweed', 4], ['lettuce', 3], ['hyacinth', 2], ['cattail', 3], ['reed', 3], ['iris', 2], ['papyrus', 1], ['horsetail', 2], ['eelgrass', 4], ['hornwort', 3], ['stone', 3], ['poppy', 3]];
+      const plantPlan = [['lily', 9], ['lotus', 2], ['duckweed', 4], ['lettuce', 3], ['hyacinth', 2], ['cattail', 3], ['reed', 3], ['iris', 2], ['papyrus', 1], ['horsetail', 2], ['eelgrass', 4], ['hornwort', 3], ['stone', 3], ['poppy', 3],
+        ['boulder', 1], ['flagstone', 2], ['pebbles', 2], ['roots', 1], ['brush', 1], ['shrub', 2], ['fallentree', 1], ['limb', 1]];
       for (const [type, n] of plantPlan) for (let i = 0; i < Math.round(n * scale); i++) {
         const spec = S.plantById[type];
-        const edge = spec.kind === 'emergent' || type === 'stone';
+        const edge = spec.kind === 'emergent' || spec.kind === 'decor';
         let p = randomWaterPoint(bankPx() + 20);
         if (edge) { // marginal plants hug the banks
           for (let k = 0; k < 30; k++) { const q = randomWaterPoint(bankPx() + 10); if (!inWater(q.x, q.y, bankPx() + 140)) { p = q; break; } }
         }
         const pl = makePlant({ type, x: p.x, y: p.y });
+        if (ORIENT[type]) orientFromBank(pl);
         if (type === 'lily') { // lilies come in clusters
           for (let k = 0; k < 2; k++) {
             const q = { x: p.x + rand(-90, 90), y: p.y + rand(-60, 60) };
@@ -559,7 +589,7 @@
     eco = E.create({ st, rng, rand, terr: () => terr, inWater, wet, nearestWater, randomWaterPoint, addRipple, changed, scale });
     wild = W.create({
       st, rng, rand, inUnion, inWater, randomWaterPoint, addRipple, bankPx, changed, edge, scale, addPlant,
-      cscale, critHealth: (c, dt) => eco.critHealth(c, dt), event: (t, l) => eco.event(t, l), waste: (a) => eco.waste(a), flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
+      cscale, suits: (k) => eco.suits(k), eatSilt: (x, y, a) => eco.addSilt(x, y, -a, 12), critHealth: (c, dt) => eco.critHealth(c, dt), event: (t, l) => eco.event(t, l), waste: (a) => eco.waste(a), flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
       randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
     });
     if (opts.state && load(opts.state)) { /* restored */ } else scenarioNeglected(); // new ponds start run-down with the guided setup

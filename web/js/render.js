@@ -122,6 +122,7 @@
         (k === 'submerged' ? this.plants.submerged : k === 'floating' ? this.plants.floating : this.plants.top).push(p);
       }
       this.plants.floating.sort((a, b) => (a.type === 'duckweed') - (b.type === 'duckweed') || b.size - a.size);
+      this.plants.top.sort((a, b) => a.y - b.y); // nearer (lower) objects draw over farther ones
       if (relayout) this.layout();
       this.makeFireflies();
     }
@@ -286,7 +287,42 @@
         this.BANK[i] = bank;
         this.SBG[i * 3] = bg[0]; this.SBG[i * 3 + 1] = bg[1]; this.SBG[i * 3 + 2] = bg[2];
       }
+      if (this.pixel) this.liftTerrain(land, rockv, inRock);
       this.PREV.fill(-1);
+    }
+
+    // Pixel stacking for the terrain: land stands a few pixels above the water (so the far shore shows an earth
+    // wall and the near shore overhangs the water) and rocks rise as stacked, shaded domes.
+    liftTerrain(land, rockv, inRock) {
+      const cols = this.cols, rows = this.rows, n = this.n, th = this.theme;
+      const LL = Math.max(1, Math.round(9 / this.ch)), RL = Math.max(1, Math.round(16 / this.ch));
+      const B0 = this.BANK.slice(), C0 = this.BCH.slice(), F0 = this.BFG.slice(), G0 = this.SBG.slice();
+      const isLand = (r, c) => r >= rows ? land[(rows - 1) * cols + c] && rockv[(rows - 1) * cols + c] <= 0.5 : land[r * cols + c] && rockv[r * cols + c] <= 0.5;
+      const copy = (dst, src) => { this.BANK[dst] = B0[src]; this.BCH[dst] = C0[src]; this.BFG[dst] = F0[src]; this.SBG[dst * 3] = G0[src * 3]; this.SBG[dst * 3 + 1] = G0[src * 3 + 1]; this.SBG[dst * 3 + 2] = G0[src * 3 + 2]; };
+      const paint = (dst, col, bank, ch, fg) => { this.BANK[dst] = bank; this.BCH[dst] = ch || 32; this.BFG[dst] = fg || 0; this.SBG[dst * 3] = col[0]; this.SBG[dst * 3 + 1] = col[1]; this.SBG[dst * 3 + 2] = col[2]; };
+      const earth = mix(th.land, [92, 70, 46], 0.7);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (rockv[i] > 0.5) continue;
+        if (isLand(r + LL, c)) { const src = Math.min(rows - 1, r + LL) * cols + c; if (rockv[src] <= 0.5) copy(i, src); }
+        else if (land[i]) { // earth wall facing the viewer
+          let k = 1; while (k < LL && isLand(r + k, c)) k++;
+          const strata = 0.75 + 0.25 * Math.sin((this.gy0 + r) * 1.7 + N.noise1((this.gx0 + c) * 0.2) * 2);
+          paint(i, mul(earth, (0.55 + 0.35 * (1 - k / LL)) * strata), 1);
+        }
+      }
+      // rocks: stacked layers, darker sides, the original lit top on the highest layer; south rocks drawn last
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (rockv[i] <= 0.5) continue;
+        const H = Math.round(Math.min(1, inRock[i] / 18) * RL) + (land[i] && isLand(r + 1, c) ? LL : 0);
+        for (let k = 0; k <= H; k++) {
+          const rr = r - k; if (rr < 0) break;
+          const d = rr * cols + c;
+          if (k === H) { this.BANK[d] = 3; this.BCH[d] = C0[i]; this.BFG[d] = F0[i]; this.SBG[d * 3] = G0[i * 3]; this.SBG[d * 3 + 1] = G0[i * 3 + 1]; this.SBG[d * 3 + 2] = G0[i * 3 + 2]; }
+          else paint(d, mul([96, 92, 86], (0.5 + 0.35 * (k / Math.max(1, H))) * th.light + 0.05), 3);
+        }
+      }
     }
 
     makeFireflies() {
@@ -323,15 +359,17 @@
     stroke(x, y, ang, len, z, fg, tip, opt) {
       const step = Math.min(this.cw, this.ch) * 0.45, dx = Math.cos(ang), dy = Math.sin(ang);
       const ch = dirChar(ang); let last = -2;
+      const lift = this.pixel && opt && opt.lift ? opt.lift : 0;
       for (let d = (opt && opt.start) || 0; d <= len; d += step) {
-        const i = this.idx(Math.floor((x + dx * d) / this.cw), Math.floor((y + dy * d) / this.ch));
+        const ly = y + dy * d - d * lift;
+        const i = this.idx(Math.floor((x + dx * d) / this.cw), Math.floor(ly / this.ch));
         if (i === last || i < 0) continue;
         last = i;
         if (opt && opt.water && this.BANK[i]) continue;
         const k = d / len, col = typeof fg === 'function' ? fg(k, i) : fg;
         this.put(i, tip && k > 0.82 ? tip : ch, col, opt && opt.bg, z);
         if (this.pixel && k < 0.8) { // 2px-wide lines for leaves and limbs
-          const j = this.idx(Math.floor((x + dx * d - dy * this.cw * 0.8) / this.cw), Math.floor((y + dy * d + dx * this.ch * 0.8) / this.ch));
+          const j = this.idx(Math.floor((x + dx * d - dy * this.cw * 0.8) / this.cw), Math.floor((ly + dx * this.ch * 0.8) / this.ch));
           if (j >= 0 && !(opt && opt.water && this.BANK[j])) this.put(j, ch, col, opt && opt.bg, z);
         }
       }
@@ -870,7 +908,7 @@
         const a = p.rot + (k / n) * 6.28 + (r() - 0.5) * jitter + Math.sin(t * 0.7 + p.seed + k * 0.7) * 0.06;
         const L = len * (0.6 + r() * 0.5);
         const c = mul(col, 0.75 + r() * 0.4);
-        this.stroke(p.x, p.y, a, L, z, (k2) => mix(c, mul(c, 0.7), k2), tip, { start: 4 });
+        this.stroke(p.x, p.y, a, L, z, (k2) => mix(c, mul(c, 0.7), k2 * 0.5), tip, { start: 4, lift: 0.55 });
       }
     }
     plant_cattail(p, t, r) {
@@ -878,7 +916,10 @@
       const brown = this.lit([120, 72, 38]);
       for (let k = 0; k < 4; k++) {
         const a = r() * 6.28, d = r() * p.size * 0.18 + Math.sin(t * 0.8 + k) * 2;
-        this.putW(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, C(k % 2 ? '0' : 'O'), brown, mul(brown, 0.55), 6);
+        const hy = this.pixel ? p.size * (0.32 + r() * 0.12) : 0; // seed heads stand on tall stems
+        if (hy) this.stroke(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, -Math.PI / 2, hy, 6, this.lit([96, 120, 54]), null);
+        this.putW(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d - hy, C(k % 2 ? '0' : 'O'), brown, mul(brown, 0.55), 6);
+        if (hy) this.putW(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d - hy - this.ch, C('0'), mul(brown, 1.15), mul(brown, 0.7), 6);
       }
     }
     plant_reed(p, t, r) {
@@ -888,7 +929,9 @@
     plant_papyrus(p, t, r) {
       for (let k = 0; k < 3; k++) {
         const a = p.rot + k * 2.1, d = p.size * 0.28;
-        const q = { x: p.x + Math.cos(a) * d + Math.sin(t * 0.6 + k) * 3, y: p.y + Math.sin(a) * d * 0.8 + Math.cos(t * 0.5 + k) * 2, rot: a, seed: p.seed + k };
+        const up = this.pixel ? p.size * 0.35 : 0; // umbrellas sit on tall stalks
+        const q = { x: p.x + Math.cos(a) * d + Math.sin(t * 0.6 + k) * 3, y: p.y + Math.sin(a) * d * 0.8 + Math.cos(t * 0.5 + k) * 2 - up, rot: a, seed: p.seed + k };
+        if (up) this.stroke(p.x, p.y, Math.atan2(q.y - p.y, q.x - p.x), Math.hypot(q.x - p.x, q.y - p.y), 5, this.lit([110, 150, 70]), null);
         this.radial(q, t, r, 14, p.size * 0.28, this.lit([150, 200, 90]), C('.'), 5 + (k & 1), 0.3);
         this.putW(q.x, q.y, C('*'), this.lit([200, 220, 120]), this.lit([60, 80, 40]), 6);
       }
@@ -897,7 +940,7 @@
       const col = this.lit([70, 140, 90]);
       for (let k = 0; k < 8; k++) {
         const a = p.rot + (k < 4 ? 0 : Math.PI) + (r() - 0.5) * 0.9 + Math.sin(t * 0.6 + k) * 0.04;
-        this.stroke(p.x, p.y, a, p.size * (0.5 + r() * 0.4), 5, mul(col, 0.8 + r() * 0.4), C('.'));
+        this.stroke(p.x, p.y, a, p.size * (0.5 + r() * 0.4), 5, mul(col, 0.8 + r() * 0.4), C('.'), { lift: 0.6 });
       }
       if (p.flower) {
         const fx = p.x + Math.cos(p.rot + 1.57) * 8, fy = p.y + Math.sin(p.rot + 1.57) * 8;
@@ -943,20 +986,6 @@
         }
       }
     }
-    plant_stone(p, t, r) {
-      const R = p.size / 2, ph = r() * 10, base = this.lit([120, 118, 112]), moss = this.lit([90, 130, 60]);
-      const rad = (a) => R * (0.8 + 0.25 * N.noise1(ph + Math.cos(a) * 1.3 + 2) + 0.12 * N.noise1(ph + a * 2));
-      const inside = (x, y) => { const dx = x - p.x, dy = (y - p.y) * 1.15; return dx * dx + dy * dy < rad(Math.atan2(dy, dx)) ** 2 ? 1 : 0; };
-      this.blob(p.x, p.y, R * 1.3, 5, inside, (i, full, edgeCh, x, y) => {
-        const dx = (x - p.x) / R, dy = (y - p.y) / R, l = clamp(0.75 - dx * 0.25 - dy * 0.35, 0.35, 1.2);
-        const col = mul(base, l);
-        if (!full) { this.put(i, edgeCh, col, null, 5); return; }
-        const h = N.hash2(Math.floor(x), Math.floor(y), p.seed);
-        const ism = N.noise3(x * 0.05, y * 0.05, ph) > 0.2;
-        this.put(i, h < 0.15 ? 46 : h < 0.25 ? 58 : 32, ism ? moss : mul(col, 1.15), mul(col, 0.75), 5);
-      });
-    }
-
     drawFireflies(t) {
       const col = this.lit([250, 245, 140]);
       for (const f of this.fireflies) {

@@ -256,7 +256,7 @@ ipcMain.on('pond:ui', (_e, p) => {
   if (typeof p.brush === 'string') uiState.brush = p.brush;
   if (p.netMode === 'skim' || p.netMode === 'vacuum') uiState.netMode = p.netMode;
   if (['aerator', 'filter', 'uv', 'drift'].includes(p.gear)) uiState.gear = p.gear;
-  if (typeof p.brushSize === 'number' && p.brushSize >= 16 && p.brushSize <= 400) uiState.brushSize = p.brushSize;
+  if (typeof p.brushSize === 'number' && p.brushSize >= 16 && p.brushSize <= 600) uiState.brushSize = p.brushSize;
   if ('selected' in p) uiState.selected = typeof p.selected === 'number' ? p.selected : null;
   broadcast('pond:ui', uiState);
 });
