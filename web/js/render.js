@@ -22,6 +22,17 @@
   const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const C = (s) => s.charCodeAt(0);
+  let INK_T = null;
+  function inkTable() { // how much of a cell each glyph covers (0..1), measured from the font
+    if (INK_T) return INK_T;
+    INK_T = new Float32Array(256);
+    const cv = document.createElement('canvas'); cv.width = 24; cv.height = 40;
+    const g = cv.getContext('2d', { willReadFrequently: true }); g.font = `32px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+    let mx = 0;
+    for (let c = 33; c < 127; c++) { g.clearRect(0, 0, 24, 40); g.fillText(String.fromCharCode(c), 12, 20); const d = g.getImageData(0, 0, 24, 40).data; let sm = 0; for (let k = 3; k < d.length; k += 4) sm += d[k]; INK_T[c] = sm; mx = Math.max(mx, sm); }
+    for (let c = 33; c < 127; c++) INK_T[c] = Math.min(1, INK_T[c] / (mx * 0.75));
+    return INK_T;
+  }
   const popcount = (m) => { let n = 0; while (m) { m &= m - 1; n++; } return n; };
 
   function dirChar(ang) {
@@ -95,6 +106,7 @@
       this.meta = new Map(info.fish.map((f) => [f.id, f]));
       const s = info.settings;
       let relayout = !old || s.fontSize !== this.settings.fontSize || s.theme !== this.settings.theme ||
+        s.renderMode !== this.settings.renderMode || s.pixelSize !== this.settings.pixelSize ||
         JSON.stringify(old.rects) !== JSON.stringify(info.rects);
       if (info.terrain) { this.terrain = TR.fromRender(info.terrain, info.rects); relayout = true; }
       this.settings = { ...s };
@@ -127,8 +139,12 @@
       const fs = this.settings.fontSize;
       const ctx = this.ctx;
       ctx.font = `${fs * dpr}px ${FONT}`;
-      this.cwDev = Math.max(2, Math.round(ctx.measureText('M').width));
-      this.chDev = Math.max(4, Math.round(fs * dpr * 1.2));
+      this.pixel = this.settings.renderMode === 'pixel';
+      if (this.pixel) { this.cwDev = this.chDev = Math.max(1, Math.round(this.settings.pixelSize * dpr)); } // one cell = one art pixel
+      else {
+        this.cwDev = Math.max(2, Math.round(ctx.measureText('M').width));
+        this.chDev = Math.max(4, Math.round(fs * dpr * 1.2));
+      }
       this.cw = this.cwDev / dpr; this.ch = this.chDev / dpr;
       this.GLYPH = buildGlyphTable(fs);
       this.SX = new Float32Array(NSUB); this.SY = new Float32Array(NSUB);
@@ -156,16 +172,26 @@
     // Static layers from the terrain: water depth colours, flow, shoreline distance, land and rocks.
     buildStatic() {
       const th = this.theme, T = this.terrain, cols = this.cols, rows = this.rows, n = this.n, cw = this.cw, ch = this.ch;
-      const rockF = T ? (T.rockF || (T.rockF = Float32Array.from(T.rock))) : null;
+      // blurred rock mask so small outcrops come out round instead of tile-shaped
+      const rockF = T ? (T.rockF || (T.rockF = (() => {
+        const C = T.cols, Rr = T.rows, a = Float32Array.from(T.rock), o = new Float32Array(a.length);
+        for (let j = 0; j < Rr; j++) for (let i = 0; i < C; i++) {
+          let sm = 0, w = 0;
+          for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= C || jj >= Rr) continue; const k = (2 - Math.abs(di)) * (2 - Math.abs(dj)); sm += a[jj * C + ii] * k; w += k; }
+          o[j * C + i] = Math.min(1, (sm / w) * 1.6);
+        }
+        return o;
+      })())) : null;
       const land = new Uint8Array(n), rockv = new Float32Array(n);
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
         const inU = this.inUnion(x, y);
         const d = !inU ? 0 : T ? T.sample(T.depth, x, y) : 0.6;
-        const rk = T && inU ? T.sampleSmooth(rockF, x, y) + N.noise3(gx * 0.45, gy * 0.9, 5.5) * 0.22 + N.noise3(gx * 0.15, gy * 0.3, 1.5) * 0.15 : 0;
+        const U = x / 7.2, V = y / 14.4;
+        const rk = T && inU ? T.sampleSmooth(rockF, x, y) + N.noise3(U * 0.45, V * 0.9, 5.5) * 0.22 + N.noise3(U * 0.15, V * 0.3, 1.5) * 0.15 : 0;
         rockv[i] = rk;
         this.DEPTH[i] = d;
-        land[i] = !inU || d < 0.05 + N.noise3(gx * 0.5, gy, 2.1) * 0.03 || rk > 0.5 ? 1 : 0;
+        land[i] = !inU || d < 0.05 + N.noise3(U * 0.5, V, 2.1) * 0.03 || rk > 0.5 ? 1 : 0;
         if (T) { this.FX[i] = T.sample(T.fx, x, y); this.FY[i] = T.sample(T.fy, x, y); } else this.FX[i] = this.FY[i] = 0;
       }
       // chamfer distance transforms (px): water->land and land->water
@@ -191,7 +217,9 @@
       const inRock = dist(notRock); // distance from a rock cell to its edge: used as height for dome shading
       const sandBottom = mix(th.sand, th.shallow, 0.35);
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, h = N.hash2(gx, gy, 7);
+        const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, wx = (gx + 0.5) * cw, wy = (gy + 0.5) * ch, U = wx / 7.2, V = wy / 14.4;
+        // ASCII: per-cell variation; pixel art: smoother, clustered variation
+        const h = this.pixel ? clamp(N.noise3(wx * 0.22, wy * 0.22, 7) * 0.8 + 0.5 + (N.hash2(gx, gy, 7) - 0.5) * 0.25, 0, 0.999) : N.hash2(gx, gy, 7);
         let bg, bank = 0;
         if (land[i]) {
           if (rockv[i] > 0.5) { // boulders: lit from the top-left, mossy on top
@@ -207,6 +235,19 @@
             if (!rim && slope > 0.15 && hgt > 0.3 && h > 0.6) { chr = h > 0.85 ? '*' : '"'; fg = this.lit([100, 146, 66]); } // moss
             if (rim) fg = slope > 0 ? mul(fg, 1.25) : mul(fg, 0.75);
             this.BCH[i] = typeof chr === 'number' ? chr : C(chr); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+          } else if (this.pixel && toWater[i] < 24) { // pixel art: sand with rounded, lit pebbles
+            bank = 1;
+            const pn = N.noise3(wx * 0.13, wy * 0.13, 4.2), hl = pn - N.noise3((wx - 2.5) * 0.13, (wy - 2.5) * 0.13, 4.2);
+            if (pn > 0.16) bg = mul(th.pebble, (0.7 + 0.5 * (N.noise3(wx * 0.04, wy * 0.04, 8) + 0.5)) * (1 - hl * 3));
+            else bg = mul(th.sand, 0.85 + 0.3 * h + (N.hash2(gx, gy, 2) - 0.5) * 0.12);
+            this.BCH[i] = 32; this.BFG[i] = 0;
+          } else if (this.pixel) { // pixel art: grass in clumps with blades and the odd flower
+            bank = 2;
+            const g = N.noise3(wx * 0.05, wy * 0.05, 1) * 0.6 + N.noise3(wx * 0.18, wy * 0.18, 2) * 0.35, hb = N.hash2(gx, gy, 9);
+            bg = mix(mul(th.land, 0.9), th.grass, clamp(0.3 + g * 0.8 + (hb - 0.5) * 0.2, 0, 1));
+            if (hb > 0.94) bg = mul(bg, 1.35);
+            if (N.hash2(gx, gy, 3) > 0.996) bg = mul([[240, 200, 220], [250, 230, 120], [235, 235, 240]][Math.floor(N.hash2(gx, gy, 4) * 3)], th.light);
+            this.BCH[i] = 32; this.BFG[i] = 0;
           } else if (toWater[i] < 24) { // wet margin: sand and pebbles
             bank = 1;
             bg = mul(th.sand, 0.75 + 0.45 * h);
@@ -223,7 +264,7 @@
           }
           this.SHORE[i] = 0; this.WHITE[i] = 0;
         } else {
-          const d = this.DEPTH[i], lf = N.noise3(gx * 0.02, gy * 0.04, 9.1) * 0.35 + N.noise3(gx * 0.07, gy * 0.14, 2.2) * 0.1;
+          const d = this.DEPTH[i], lf = N.noise3(U * 0.02, V * 0.04, 9.1) * 0.35 + N.noise3(U * 0.07, V * 0.14, 2.2) * 0.1;
           bg = mix(th.shallow, th.deep, clamp(Math.pow(d, 0.75) * 0.95 + lf, 0, 1));
           if (d < 0.32) bg = mix(bg, sandBottom, ((0.32 - d) / 0.32) * 0.5); // the bottom shows through in the shallows
           bg = mix(bg, th.shallow, clamp(1 - toLand[i] / 40, 0, 1) * 0.25);
@@ -282,8 +323,12 @@
         if (i === last || i < 0) continue;
         last = i;
         if (opt && opt.water && this.BANK[i]) continue;
-        const k = d / len;
-        this.put(i, tip && k > 0.82 ? tip : ch, typeof fg === 'function' ? fg(k, i) : fg, opt && opt.bg, z);
+        const k = d / len, col = typeof fg === 'function' ? fg(k, i) : fg;
+        this.put(i, tip && k > 0.82 ? tip : ch, col, opt && opt.bg, z);
+        if (this.pixel && k < 0.8) { // 2px-wide lines for leaves and limbs
+          const j = this.idx(Math.floor((x + dx * d - dy * this.cw * 0.8) / this.cw), Math.floor((y + dy * d + dx * this.ch * 0.8) / this.ch));
+          if (j >= 0 && !(opt && opt.water && this.BANK[j])) this.put(j, ch, col, opt && opt.bg, z);
+        }
       }
     }
     // filled disc with anti-aliased rim; inside(x,y)->bool optional shape override
@@ -295,7 +340,8 @@
         const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch, ex = cw * 0.45, ey = ch * 0.45;
         const c0 = inside(x, y);
         let m = 0;
-        if (c0 === inside(x - ex, y - ey) && c0 === inside(x + ex, y - ey) && c0 === inside(x - ex, y + ey) && c0 === inside(x + ex, y + ey)) m = c0 ? FULL : 0;
+        if (this.pixel) m = c0 ? FULL : 0;
+        else if (c0 === inside(x - ex, y - ey) && c0 === inside(x + ex, y - ey) && c0 === inside(x - ex, y + ey) && c0 === inside(x + ex, y + ey)) m = c0 ? FULL : 0;
         else for (let k = 0; k < NSUB; k++) if (inside(x + this.SX[k], y + this.SY[k])) m |= 1 << k;
         if (m) cell(i, m === FULL, this.GLYPH[m], x, y);
       }
@@ -311,7 +357,8 @@
         const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
         cnt.fill(0); let cover = 0;
         const m0 = sample(x, y), ex = cw * 0.45, ey = ch * 0.45;
-        if (m0 === sample(x - ex, y - ey) && m0 === sample(x + ex, y - ey) && m0 === sample(x - ex, y + ey) && m0 === sample(x + ex, y + ey)) {
+        if (this.pixel) { if (!m0) continue; ids.fill(m0); cnt[m0] = NSUB; cover = NSUB; }
+        else if (m0 === sample(x - ex, y - ey) && m0 === sample(x + ex, y - ey) && m0 === sample(x - ex, y + ey) && m0 === sample(x + ex, y + ey)) {
           if (!m0) continue;
           ids.fill(m0); cnt[m0] = NSUB; cover = NSUB;
         } else for (let k = 0; k < NSUB; k++) { const m = sample(x + this.SX[k], y + this.SY[k]); ids[k] = m; if (m) { cnt[m]++; cover++; } }
@@ -362,6 +409,7 @@
       const st = this.interpolate(rt);
       if (!st) return;
       const t = (this.t = st.t);
+      this.textOverlay = [];
       if (this.settings.theme === 'auto' && nowSec - (this.themeCheck || 0) > 20) { // follow the clock
         this.themeCheck = nowSec;
         const tn = SIM.resolveTheme('auto');
@@ -425,8 +473,22 @@
       const wfg = th.wfg, gl = th.glint, foam = th.foam;
       const P = 2.4, cyc = t / P, ph1 = cyc - Math.floor(cyc), ph2 = (cyc + 0.5) - Math.floor(cyc + 0.5);
       const w1 = 1 - Math.abs(2 * ph1 - 1), w2 = 1 - w1, z1 = Math.floor(cyc) * 3.17, z2 = Math.floor(cyc + 0.5) * 3.17 + 1.3;
+      if (this.pixel) {
+        const nb = ((cols + 1) >> 1) * ((this.rows + 1) >> 1);
+        if (!this.VBLK || this.VBLK.length !== nb) { this.VBLK = new Float32Array(nb); this.CBLK = new Uint8Array(nb); }
+        this.VBLK.fill(NaN); this.CBLK.fill(1);
+      }
+      const lace = this.pixel, frame = (this.frameNo = (this.frameNo || 0) + 1);
+      if (lace && (!this.WC_CH || this.WC_CH.length !== this.n)) { this.WC_CH = new Uint8Array(this.n); this.WC_FG = new Uint16Array(this.n); this.WC_BG = new Uint16Array(this.n); this.WC_WB = new Float32Array(this.n * 3); this.lacePrimed = false; }
       for (let r = 0; r < this.rows; r++) {
         const gy = this.gy0 + r, py = (gy + 0.5) * ch;
+        if (lace && this.lacePrimed && (r >> 1 & 1) !== (frame & 1)) { // reuse last frame's water for this row pair
+          const a = r * cols, e = a + cols;
+          this.CH.set(this.WC_CH.subarray(a, e), a); this.FG.set(this.WC_FG.subarray(a, e), a); this.BG.set(this.WC_BG.subarray(a, e), a);
+          WB.set(this.WC_WB.subarray(a * 3, e * 3), a * 3);
+          for (let i = a; i < e; i++) if (this.BANK[i]) this.Z[i] = this.BANK[i] === 3 ? 5 : 1;
+          continue;
+        }
         for (let c = 0; c < cols; c++) {
           const i = r * cols + c, gx = this.gx0 + c, px = (gx + 0.5) * cw;
           const bank = this.BANK[i];
@@ -439,8 +501,9 @@
           const d = this.DEPTH[i], fx = this.FX[i], fy = this.FY[i], sp = Math.hypot(fx, fy), rp = RIP[i];
           let br = SBG[i * 3], bgg = SBG[i * 3 + 1], bb = SBG[i * 3 + 2];
           // caustics: thin bright lines on a shallow bottom
-          if (d < 0.45 && act > 0) {
+          if (d < 0.45 && act > 0 && !(this.pixel && (c & 1 || r & 1) && this.CBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] === 0)) {
             const cz = Math.abs(N.noise3(px * 0.035 + tt * 0.08, py * 0.035, tt * 0.35)) + Math.abs(N.noise3(px * 0.05, py * 0.05 - tt * 0.06, tt * 0.3 + 9)) * 0.6;
+            if (this.pixel && !(c & 1) && !(r & 1)) this.CBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] = cz < 0.1 ? 1 : 0;
             if (cz < 0.07) { const k = ((0.45 - d) / 0.45) * 0.28; br += (gl[0] - br) * k; bgg += (gl[1] - bgg) * k; bb += (gl[2] - bb) * k; }
           }
           if (rp > 0) { const k = Math.min(1, rp) * 0.22; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
@@ -454,13 +517,19 @@
             this.FG[i] = pack(wfg[0] + (foam[0] - wfg[0]) * k, wfg[1] + (foam[1] - wfg[1]) * k, wfg[2] + (foam[2] - wfg[2]) * k);
             continue;
           }
-          // flow-advected surface texture
+          // flow-advected surface texture (pixel art: shared by each 2x2 block of pixels)
           const sx = 0.05, sy = 0.1;
-          const a1 = N.noise3((px - fx * ph1 * P) * sx, (py - fy * ph1 * P) * sy, z1 + tt * 0.06);
-          const a2 = N.noise3((px - fx * ph2 * P) * sx, (py - fy * ph2 * P) * sy, z2 + tt * 0.06);
-          const b1 = N.noise3((px - fx * ph1 * P) * sx * 2.6, (py - fy * ph1 * P) * sy * 2.6, z1 * 1.7 + tt * 0.15);
-          const b2 = N.noise3((px - fx * ph2 * P) * sx * 2.6, (py - fy * ph2 * P) * sy * 2.6, z2 * 1.7 + tt * 0.15);
-          const v = (a1 * w1 + a2 * w2) * 1.15 + (b1 * w1 + b2 * w2) * 0.6 + rp;
+          const blk = this.pixel && (c & 1 || r & 1) ? this.VBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] : NaN;
+          let v0 = blk;
+          if (v0 !== v0) {
+            const a1 = N.noise3((px - fx * ph1 * P) * sx, (py - fy * ph1 * P) * sy, z1 + tt * 0.06);
+            const a2 = N.noise3((px - fx * ph2 * P) * sx, (py - fy * ph2 * P) * sy, z2 + tt * 0.06);
+            const b1 = N.noise3((px - fx * ph1 * P) * sx * 2.6, (py - fy * ph1 * P) * sy * 2.6, z1 * 1.7 + tt * 0.15);
+            const b2 = N.noise3((px - fx * ph2 * P) * sx * 2.6, (py - fy * ph2 * P) * sy * 2.6, z2 * 1.7 + tt * 0.15);
+            v0 = (a1 * w1 + a2 * w2) * 1.15 + (b1 * w1 + b2 * w2) * 0.6;
+            if (this.pixel) this.VBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] = v0;
+          }
+          const v = v0 + rp + (this.pixel ? (N.hash2(gx, gy, 11) - 0.5) * 0.16 : 0);
           let chc = 32, k = 0, fc = wfg, tc = gl;
           if (white > 0.3 && (v * 0.5 + 0.5) < white * 1.1) { // churning foam
             const hsh = N.hash2(gx, gy, Math.floor(t * 6));
@@ -469,7 +538,7 @@
           } else if (sp > 16) { // current streaks
             const thr = 0.5 - Math.min(0.22, sp / 300);
             if (v > thr) { chc = v > thr + 0.25 && sp > 40 ? 61 : dirChar(Math.atan2(fy, fx)); k = clamp((v - thr) * 2.2, 0.15, 1); }
-          } else if (this.SHORE[i] < cw * 1.6 && Math.sin(t * 1.4 * Math.max(0.3, act) + gx * 0.35 + gy * 0.8) > 0.55) { // lapping at the shore
+          } else if (this.SHORE[i] < cw * 1.6 && Math.sin(t * 1.4 * Math.max(0.3, act) + px * 0.0486 + py * 0.0556) > 0.55) { // lapping at the shore
             chc = this.SHORE[i] < cw * 0.9 ? 44 : 46; k = 0.6; tc = foam;
           } else {
             if (v > 0.8) chc = 126; else if (v > 0.68) chc = 45; else if (v > 0.6) chc = 46;
@@ -478,7 +547,9 @@
           this.CH[i] = chc;
           if (chc !== 32) this.FG[i] = pack(fc[0] + (tc[0] - fc[0]) * k, fc[1] + (tc[1] - fc[1]) * k, fc[2] + (tc[2] - fc[2]) * k);
         }
+        if (lace) { const a = r * cols, e = a + cols; this.WC_CH.set(this.CH.subarray(a, e), a); this.WC_FG.set(this.FG.subarray(a, e), a); this.WC_BG.set(this.BG.subarray(a, e), a); this.WC_WB.set(WB.subarray(a * 3, e * 3), a * 3); }
       }
+      if (lace) this.lacePrimed = true;
     }
 
     // ---------------------------------------------------------------- fish
@@ -577,15 +648,17 @@
 
     fishShadow(g) {
       const off = 5 + (1 - g.depth) * 14, k = 0.74 + g.depth * 0.16;
-      const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8);
-      for (let gy = r0; gy <= r1; gy++) for (let gx = c0; gx <= c1; gx++) {
+      const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8), B = this.pixel ? 2 : 1;
+      for (let by = r0; by <= r1; by += B) for (let bx = c0; bx <= c1; bx += B) {
+        if (this.sample(g, (bx + B * 0.5) * this.cw - off, (by + B * 0.5) * this.ch - off * 0.8) !== 2) continue;
+        for (let gy = by; gy < by + B; gy++) for (let gx = bx; gx < bx + B; gx++) {
         const i = this.idx(gx, gy); if (i < 0 || this.Z[i] !== 0) continue;
-        if (this.sample(g, (gx + 0.5) * this.cw - off, (gy + 0.5) * this.ch - off * 0.8) !== 2) continue;
         const W = this.WB;
         W[i * 3] *= k; W[i * 3 + 1] *= k; W[i * 3 + 2] *= k;
         this.BG[i] = pack(W[i * 3], W[i * 3 + 1], W[i * 3 + 2]);
         const fg = this.FG[i];
         this.FG[i] = pack(((fg >> 10) & 31) * 8 * k, ((fg >> 5) & 31) * 8 * k, (fg & 31) * 8 * k);
+        }
       }
     }
 
@@ -602,15 +675,21 @@
         return mix(c, wb, fade);
       };
       const bgOf = (c, wb) => mix(wb, mul(c, 0.8), 0.55 * (1 - g.depth * 0.6));
-      const wob = (0.2 + g.depth * 0.8) * this.settings.waterActivity * cw * 0.45, tw = this.t * 0.9;
-      for (let gy = r0; gy <= r1; gy++) for (let gx = c0; gx <= c1; gx++) {
+      const wob = (0.2 + g.depth * 0.8) * this.settings.waterActivity * 3.2, tw = this.t * 0.9;
+      const BL = this.pixel ? 4 : 1, bm2 = margin * BL + wob;
+      for (let by = r0; by <= r1; by += BL) for (let bx = c0; bx <= c1; bx += BL) {
+      if (BL > 1 && this.sample(g, (bx + BL * 0.5) * cw, (by + BL * 0.5) * ch) === 0 && g.hd > Math.max(g.hw, g.hfw) + bm2 && g.hfin > bm2) continue;
+      for (let gy = by; gy < by + BL && gy <= r1; gy++) for (let gx = bx; gx < bx + BL && gx <= c1; gx++) {
         const i = this.idx(gx, gy); if (i < 0 || this.BANK[i]) continue;
         // refraction wobble: deeper fish shimmer more
-        const x = (gx + 0.5) * cw + (wob ? N.noise3(gx * 0.23, gy * 0.46, tw) * wob : 0), y = (gy + 0.5) * ch + (wob ? N.noise3(gx * 0.23 + 31, gy * 0.46, tw) * wob * 0.6 : 0);
+        const cx0 = (gx + 0.5) * cw, cy0 = (gy + 0.5) * ch;
+        if (this.sample(g, cx0, cy0) === 0 && g.hd > Math.max(g.hw, g.hfw) + margin + wob && g.hfin > margin + wob) continue; // far outside
+        const x = cx0 + (wob ? N.noise3(cx0 * 0.032, cy0 * 0.032, tw) * wob : 0), y = cy0 + (wob ? N.noise3(cx0 * 0.032 + 31, cy0 * 0.032, tw) * wob * 0.6 : 0);
         let bm = 0, fm = 0, firstCol = null;
         const rc = this.sample(g, x, y), cs = g.hs, csd = g.hside, ck = g.hk;
         if (rc === 2 && g.hd < g.hw - margin) bm = FULL; // deep inside: no sub-samples needed
         else if (rc === 0 && g.hd > Math.max(g.hw, g.hfw) + margin && g.hfin > margin) continue; // clearly outside
+        else if (this.pixel) { if (rc === 2) { bm = FULL; firstCol = spec.pattern(cs, csd, seed); } else if (rc === 1) fm = FULL; else continue; }
         else for (let k = 0, lo = Math.max(0, g.hk - 2), hi = Math.min(SPINE - 2, g.hk + 2); k < NSUB; k++) {
           const r = this.sample(g, x + SX[k], y + SY[k], lo, hi);
           if (r === 2) { bm |= 1 << k; if (!firstCol) firstCol = spec.pattern(g.hs, g.hside, seed); }
@@ -640,6 +719,7 @@
         const col = mix(wb, this.lit(spec.fin), finA);
         const n = popcount(fm);
         this.put(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null, 2);
+      }
       }
       // eyes, with a highlight on large fish
       const ei = Math.max(1, Math.round(0.07 * (SPINE - 1))), ew = this.bodyW(spec, g.size, ei / (SPINE - 1)) * 0.62;
@@ -888,12 +968,41 @@
       for (const g of geo) {
         if (g.id !== this.selectedId && g.id !== this.hoverId) continue;
         const text = ' ' + g.m.name + ' ';
+        if (this.pixel) { this.textOverlay.push({ text, x: g.Q[0], y: g.Q[1] - g.wmax - g.size * 0.15 - 10, box: true }); continue; }
         const gx = Math.floor(g.Q[0] / this.cw - text.length / 2), gy = Math.floor((g.Q[1] - g.wmax - g.size * 0.15) / this.ch) - 1;
         for (let k = 0; k < text.length; k++) this.put(this.idx(gx + k, gy), C(text[k]), [255, 250, 230], [20, 28, 36], 10);
       }
     }
 
+    // pixel art: each cell becomes one pixel, coloured from its background and foreground by glyph ink
+    blitPixels() {
+      const cols = this.cols, rows = this.rows, ctx = this.ctx;
+      if (!this.pimg || this.pimg.width !== cols || this.pimg.height !== rows) {
+        this.pimg = new ImageData(cols, rows); this.pcan = document.createElement('canvas'); this.pcan.width = cols; this.pcan.height = rows; this.pctx = this.pcan.getContext('2d');
+      }
+      const D = this.pimg.data, INK = inkTable(), CH = this.CH, FG = this.FG, BG = this.BG, Z = this.Z, BANK = this.BANK;
+      for (let i = 0; i < this.n; i++) {
+        const chc = CH[i], b = BG[i], f = FG[i], o = i * 4;
+        let a = chc === 32 ? 0 : INK[chc];
+        if (a) a = BANK[i] ? Math.min(1, a * 1.4) : Z[i] > 0 ? Math.min(1, a * 2.2 + 0.15) : Math.min(0.75, a * 1.6);
+        const br = ((b >> 10) & 31) * 8.226, bgc = ((b >> 5) & 31) * 8.226, bb = (b & 31) * 8.226;
+        D[o] = br + (((f >> 10) & 31) * 8.226 - br) * a; D[o + 1] = bgc + (((f >> 5) & 31) * 8.226 - bgc) * a; D[o + 2] = bb + ((f & 31) * 8.226 - bb) * a; D[o + 3] = 255;
+      }
+      this.pctx.putImageData(this.pimg, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.pcan, this.oxDev, this.oyDev, cols * this.cwDev, rows * this.chDev);
+      if (this.textOverlay.length) {
+        const dpr = this.dpr; ctx.font = `${12 * dpr}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        for (const o of this.textOverlay) {
+          const X = (o.x - this.view.x) * dpr, Y = (o.y - this.view.y) * dpr, w = ctx.measureText(o.text).width + 6 * dpr;
+          if (o.box) { ctx.fillStyle = 'rgba(20,28,36,0.85)'; ctx.fillRect(X - w / 2, Y - 9 * dpr, w, 18 * dpr); }
+          ctx.globalAlpha = o.alpha == null ? 1 : o.alpha; ctx.fillStyle = o.col || '#fffae6'; ctx.fillText(o.text, X, Y); ctx.globalAlpha = 1;
+        }
+      }
+    }
+
     blit() {
+      if (this.pixel) { this.blitPixels(); return; }
       const ctx = this.ctx, cols = this.cols, cwD = this.cwDev, chD = this.chDev, ox = this.oxDev, oy = this.oyDev;
       const CH = this.CH, FG = this.FG, BG = this.BG, PREV = this.PREV;
       ctx.textBaseline = 'middle'; ctx.textAlign = 'center';

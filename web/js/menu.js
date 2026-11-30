@@ -11,8 +11,10 @@
     const isMac = /Mac/.test(navigator.platform), linux = S && S.platform === 'linux';
     const L = [
       { h: 'POND' },
+      { t: 'choice', k: 'renderMode', l: 'Render style', o: [['ascii', 'ASCII'], ['pixel', 'pixel art']] },
+      { t: 'range', k: 'pixelSize', l: 'Pixel size (pixel art)', min: 2, max: 8, step: 1, f: (v) => v + 'px' },
       { t: 'choice', k: 'theme', l: 'Time of day', o: [['auto', 'auto (clock)'], ['day', 'day'], ['dusk', 'dusk'], ['night', 'night']] },
-      { t: 'range', k: 'fontSize', l: 'Glyph size', min: 9, max: 24, step: 1, f: (v) => v + 'px' },
+      { t: 'range', k: 'fontSize', l: 'Glyph size (ASCII)', min: 9, max: 24, step: 1, f: (v) => v + 'px' },
       { t: 'range', k: 'fishSpeed', l: 'Fish speed', min: 0.3, max: 2.5, step: 0.05, f: (v) => v.toFixed(2) + 'x' },
       { t: 'range', k: 'waterActivity', l: 'Water motion', min: 0, max: 2.5, step: 0.05, f: (v) => v.toFixed(2) + 'x' },
       { t: 'choice', k: 'fps', l: 'Frame rate', o: [[60, '60 fps'], [30, '30 fps (battery)'], [20, '20 fps (low power)']] },

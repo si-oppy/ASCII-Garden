@@ -167,7 +167,9 @@
         h.textContent = 'Settings';
         const s = r.settings, set = (patch) => o.cmd({ type: 'settings', patch });
         panel.appendChild(select('Time of day', [['auto', 'Auto (follow clock)'], ['day', 'Day'], ['dusk', 'Dusk'], ['night', 'Night']], s.theme, (v) => set({ theme: v })));
-        panel.appendChild(slider('Glyph size', 9, 24, 1, s.fontSize, (v) => v + 'px', (v) => set({ fontSize: v })));
+        panel.appendChild(select('Render style', [['ascii', 'ASCII'], ['pixel', 'Pixel art']], s.renderMode, (v) => set({ renderMode: v })));
+        panel.appendChild(slider('Pixel size', 2, 8, 1, s.pixelSize, (v) => v + 'px', (v) => set({ pixelSize: v })));
+        panel.appendChild(slider('Glyph size (ASCII)', 9, 24, 1, s.fontSize, (v) => v + 'px', (v) => set({ fontSize: v })));
         panel.appendChild(slider('Fish speed', 0.3, 2.5, 0.05, s.fishSpeed, (v) => v.toFixed(2) + 'x', (v) => set({ fishSpeed: v })));
         panel.appendChild(slider('Water motion', 0, 2.5, 0.05, s.waterActivity, (v) => v.toFixed(2) + 'x', (v) => set({ waterActivity: v })));
         panel.appendChild(select('Frame rate', [['60', '60 fps'], ['30', '30 fps (battery)'], ['20', '20 fps (low power)']], String(s.fps), (v) => set({ fps: +v })));

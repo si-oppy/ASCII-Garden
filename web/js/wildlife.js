@@ -535,7 +535,7 @@
       st.critters.forEach((c, i) => {
         const o = i * CSTRIDE;
         out[o] = c.id; out[o + 1] = c.code; out[o + 2] = c.x; out[o + 3] = c.y; out[o + 4] = c.heading; out[o + 5] = c.phase;
-        out[o + 6] = c.state; out[o + 7] = c.a; out[o + 8] = c.b; out[o + 9] = c.size; out[o + 10] = c.v;
+        out[o + 6] = c.state; out[o + 7] = c.a; out[o + 8] = c.b; out[o + 9] = c.size * (ctx.cscale ? ctx.cscale() : 1); out[o + 10] = c.v;
       });
       return out;
     }

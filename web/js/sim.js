@@ -15,7 +15,7 @@
     'Dot', 'Pip', 'Fig', 'Sunny', 'Clementine', 'Ziggy', 'Lotus', 'Miso', 'Tofu', 'Ponzu', 'Wasabi', 'Kiku', 'Ren'];
 
   const DEFAULT_SETTINGS = {
-    fontSize: 12, fps: 60, theme: 'auto', banks: true, shadows: true, waterActivity: 1, fishSpeed: 1, wakes: true, fireflies: true, ecosystem: true,
+    fontSize: 12, fps: 60, theme: 'auto', banks: true, shadows: true, waterActivity: 1, fishSpeed: 1, wakes: true, fireflies: true, ecosystem: true, renderMode: 'ascii', pixelSize: 4,
   };
 
   const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
@@ -45,7 +45,9 @@
       for (const r of st.rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
       return false;
     }
-    function bankPx() { return 4; } // banks come from the terrain now
+    function bankPx() { return 4; }
+    // creatures were sized to read as ASCII; pixel art shows them at ~65%
+    const cscale = () => (st.settings.renderMode === 'pixel' ? 0.65 : 1); // banks come from the terrain now
     const wet = (x, y, d) => terr.wet(x, y, d);
     function inWater(x, y, m, d) {
       return wet(x, y, d) && wet(x - m, y, d) && wet(x + m, y, d) && wet(x, y - m, d) && wet(x, y + m, d) &&
@@ -108,7 +110,7 @@
 
     function stepFish(f, dt, t) {
       const spec = S.fishById[f.species];
-      const sz = f.size;
+      const sz = f.size * cscale();
       const margin = 6 + sz * 0.3;
       const hx = Math.cos(f.heading), hy = Math.sin(f.heading);
       let dx = hx, dy = hy;
@@ -342,6 +344,8 @@
         case 'settings':
           if (c.patch && typeof c.patch === 'object') {
             for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in c.patch && typeof c.patch[k] === typeof DEFAULT_SETTINGS[k]) st.settings[k] = c.patch[k];
+            if (st.settings.renderMode !== 'pixel') st.settings.renderMode = 'ascii';
+            st.settings.pixelSize = clamp(Math.round(st.settings.pixelSize), 2, 10);
             changed();
           }
           break;
@@ -420,7 +424,7 @@
       const fish = new Float32Array(st.fish.length * STRIDE);
       st.fish.forEach((f, i) => {
         const o = i * STRIDE;
-        fish[o] = f.id; fish[o + 1] = f.phase; fish[o + 2] = f.amp || 0.4; fish[o + 3] = f.depth; fish[o + 4] = f.v / f.size; fish[o + 5] = f.size;
+        fish[o] = f.id; fish[o + 1] = f.phase; fish[o + 2] = f.amp || 0.4; fish[o + 3] = f.depth; fish[o + 4] = f.v / (f.size * cscale()); fish[o + 5] = f.size * cscale();
         fish.set(f.pts, o + 6);
       });
       const food = new Float32Array(st.food.length * 3);
@@ -479,7 +483,7 @@
     function addPlant(o) { const p = makePlant(o); if (p) st.plants.push(p); return p; }
     wild = W.create({
       st, rng, rand, inUnion, inWater, randomWaterPoint, addRipple, bankPx, changed, edge, scale, addPlant,
-      flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
+      cscale, flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
       randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
     });
     if (opts.state && load(opts.state)) { /* restored */ } else { terr.generate('large', 1); populateDefault(); wild.populate(); }

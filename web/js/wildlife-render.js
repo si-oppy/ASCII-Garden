@@ -204,8 +204,9 @@
       const sx0 = x + fx * S0 * 0.4, sy0 = y + fy * S0 * 0.4, rr = S0 * (0.05 + 0.08 * Math.abs(Math.sin(c.b * PI * 3)));
       this.blob(sx0, sy0, rr, z, (px, py) => ((px - sx0) ** 2 + (py - sy0) ** 2 < rr * rr ? 1 : 0), (i, full, e) => this.put(i, full ? 32 : e, this.lit([235, 235, 205]), full ? this.lit([215, 215, 185]) : null, z));
       const text = c.v === 2 ? 'jug-o-rum' : 'ribbit';
+      if (this.pixel) this.textOverlay.push({ text, x, y: y - S0 * 0.75 - c.b * 18, col: '#ebf5cd', alpha: 1 - c.b * 0.75 });
       const gx = Math.floor(x / this.cw - text.length / 2), gy = Math.floor((y - S0 * 0.7) / this.ch) - 1 - Math.floor(c.b * 1.5);
-      for (let t = 0; t < text.length; t++) {
+      if (!this.pixel) for (let t = 0; t < text.length; t++) {
         const i = this.idx(gx + t, gy); if (i < 0) continue;
         this.put(i, C(text[t]), mix(this.lit([235, 245, 205]), this.wb(i), c.b * 0.75), null, 10);
       }
@@ -289,6 +290,7 @@
     for (const c of list) {
       if (c.id !== this.selectedId && c.id !== this.hoverId) continue;
       const text = ' ' + this.critName(c.id) + ' ';
+      if (this.pixel) { this.textOverlay.push({ text, x: c.x, y: c.y - c.size * 0.6 - 16, box: true }); continue; }
       const gx = Math.floor(c.x / this.cw - text.length / 2), gy = Math.floor((c.y - c.size * 0.6) / this.ch) - 2;
       for (let k = 0; k < text.length; k++) this.put(this.idx(gx + k, gy), C(text[k]), [255, 250, 230], [20, 28, 36], 10);
     }

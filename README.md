@@ -23,7 +23,15 @@ watch it live on its own.
 
 **[Species gallery](docs/GALLERY.md)**: every fish, animal and plant.
 
+**Two render styles**, switchable any time in settings:
+
+| ASCII | Pixel art |
+|---|---|
+| ![ASCII](docs/day.png) | ![Pixel art](docs/pixel-art.png) |
+
 ## Features
+
+- **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size)
 
 - **Live wallpaper** on Windows, macOS and Linux, plus a web version for Lively Wallpaper and Wallpaper Engine
 - **Multi-monitor:** one continuous pond; fish and animals swim from screen to screen
