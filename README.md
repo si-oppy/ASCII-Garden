@@ -1,8 +1,8 @@
 # ASCII Garden
 
 A top-down koi pond and water garden, drawn in ASCII or pixel art, that runs as a live desktop
-wallpaper across all of your monitors. Plant a garden, stock it with fish and wildlife, and
-watch it live on its own.
+wallpaper across all of your monitors. It's also a pond-keeping sim: restore a neglected pond, balance the
+water chemistry, stock it with fish and wildlife, then watch it live on its own.
 
 > **Heads up:** this project is heavily vibe coded. Most of the code was written with AI
 > assistance (Claude and Gemini models).
@@ -16,11 +16,31 @@ Two render styles, switchable any time in settings:
 | ![Night, ASCII](docs/night.png) | ![Night, pixel art](docs/night-pixel.png) |
 | ![Streams and rocks, ASCII](docs/streams.png) | ![Streams and rocks, pixel art](docs/streams-pixel.png) |
 
+### A pond to look after
+
+New ponds start neglected. A step-by-step guide walks you through testing the water, netting debris,
+vacuuming sludge, adding an aerator and filter, planting, letting the pond cycle and stocking fish.
+
+![Setup guide and water tests](docs/setup-guide.png)
+
+Keep it healthy: net out leaves, twigs and dead fish, clean the filter, top up evaporated water and
+watch the water tests. Turtles bask on driftwood.
+
+| ASCII | Pixel art |
+|:-:|:-:|
+| ![Pond care, ASCII](docs/care.png) | ![Pond care, pixel art](docs/care-pixel.png) |
+
+### Across all your monitors
+
 ![Multi-monitor](docs/multi-monitor.png)
 
-![Interact mode](docs/interact.png)
+### Interact mode and settings
 
-**[Species gallery](docs/GALLERY.md)**: every fish, animal and plant in both styles.
+| Toolbar and pickers | Terminal-style settings menu (tray icon or Alt+X) |
+|:-:|:-:|
+| ![Interact mode](docs/interact.png) | <img src="docs/settings-menu.png" alt="Settings menu" width="420"> |
+
+**[Species gallery](docs/GALLERY.md)**: every fish, animal, plant and pond item in both styles.
 
 ## Features
 

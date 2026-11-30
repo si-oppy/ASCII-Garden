@@ -391,7 +391,7 @@
         case 'terrainPreset': if (TR.PRESETS[c.size] != null) { terr.generate(c.size, Math.floor(rng() * 1000) + 1); changed(); } break;
         case 'clearStreams': terr.streams = []; terr.recomputeFlow(); terr.version++; break;
         case 'clearPlants': st.plants = []; changed(); break;
-        case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; changed(); break;
+        case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; st.debris = []; st.devices = []; changed(); break;
         case 'reset': if (c.scenario === 'neglected') scenarioNeglected(); else scenarioEstablished(); changed(); break;
         case 'waterChange': case 'topUp': case 'additive': case 'net': case 'vacuum': case 'placeDevice': case 'deviceAt': case 'removeDevice': case 'addDebris': case 'tutorial':
           eco.command(c); if (c.type === 'vacuum' || c.type === 'net') { siltPending = true; changed(); }

@@ -1,6 +1,6 @@
 # ASCII Garden: species gallery
 
-Every fish, animal and plant, in both render styles (switch in **Settings, Render style**).
+Every fish, animal, plant and pond item, in both render styles (switch in **Settings, Render style**).
 
 [Back to README](../README.md)
 
@@ -54,6 +54,18 @@ Every fish, animal and plant, in both render styles (switch in **Settings, Rende
 | **Eelgrass <sub>(Submerged)</sub>**<br><sub>Submerged ribbons that wave in the current. Drawn under the fish.</sub> | <img src="gallery/ascii/plant-eelgrass.png" width="300"> | <img src="gallery/pixel/plant-eelgrass.png" width="300"> |
 | **Hornwort <sub>(Submerged)</sub>**<br><sub>Bushy submerged plant. Drawn under the fish.</sub> | <img src="gallery/ascii/plant-hornwort.png" width="300"> | <img src="gallery/pixel/plant-hornwort.png" width="300"> |
 | **Stone <sub>(Decor)</sub>**<br><sub>Mossy rock. Turtles climb onto it to bask.</sub> | <img src="gallery/ascii/plant-stone.png" width="300"> | <img src="gallery/pixel/plant-stone.png" width="300"> |
+
+## Pond items (7)
+
+| | ASCII | Pixel art |
+|:--|:-:|:-:|
+| **Leaves**<br><sub>Fall in (more in autumn), drift with the current and pile up at the banks. They sink and rot into sludge if left.</sub> | <img src="gallery/ascii/item-leaf.png" width="300"> | <img src="gallery/pixel/item-leaf.png" width="300"> |
+| **Twigs**<br><sub>Like leaves but slower to rot. Net them out.</sub> | <img src="gallery/ascii/item-twig.png" width="300"> | <img src="gallery/pixel/item-twig.png" width="300"> |
+| **Driftwood**<br><sub>Floats for good. Turtles climb on to bask. Add your own with the Equipment tool.</sub> | <img src="gallery/ascii/item-drift.png" width="300"> | <img src="gallery/pixel/item-drift.png" width="300"> |
+| **Aerator**<br><sub>Bubbles air through the water: the most reliable way to add oxygen.</sub> | <img src="gallery/ascii/item-aerator.png" width="300"> | <img src="gallery/pixel/item-aerator.png" width="300"> |
+| **Filter**<br><sub>Traps dirt and houses the nitrifying bacteria. Clogs over time; click it with the Equipment tool to clean it.</sub> | <img src="gallery/ascii/item-filter.png" width="300"> | <img src="gallery/pixel/item-filter.png" width="300"> |
+| **UV clarifier**<br><sub>Kills the floating algae that turns water green.</sub> | <img src="gallery/ascii/item-uv.png" width="300"> | <img src="gallery/pixel/item-uv.png" width="300"> |
+| **Dead fish**<br><sub>Floats belly-up, drifts and rots, releasing ammonia. Other fish pick at it. Net it out quickly.</sub> | <img src="gallery/ascii/item-dead.png" width="300"> | <img src="gallery/pixel/item-dead.png" width="300"> |
 
 ## The ecosystem
 

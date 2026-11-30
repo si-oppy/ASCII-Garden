@@ -18,6 +18,7 @@ const S = require('../web/js/species.js');
   await p.evaluate(() => {
     document.getElementById('ui').style.display = 'none';
     window.__pond.realTick = window.__pond.sim.tick;
+    window.__pond.sim.command({ type: 'reset', scenario: 'established' }); // clean water
     window.__pond.sim.command({ type: 'settings', patch: { theme: 'day', ecosystem: false, fireflies: false, waterActivity: 0.6, fontSize: 12, renderMode: window.__mode, pixelSize: 4 } });
     window.__pond.sim.command({ type: 'terrainPreset', size: 'full' }); window.__pond.sim._state.terrain.streams = []; window.__pond.sim._state.terrain.rock.fill(0); window.__pond.sim._state.terrain.recomputeFlow(); window.__pond.sim._state.terrain.version++;
   });
@@ -33,7 +34,7 @@ const S = require('../web/js/species.js');
     await p.evaluate(() => { window.__pond.sim.tick = () => {}; });
     await p.waitForTimeout(250);
     const c = centre ? await p.evaluate(centre) : [CX, CY];
-    if (mode === 'pixel' && !name.startsWith('plant-')) { w = Math.round(w * 0.7); h = Math.round(h * 0.7); } // creatures render at 65% in pixel art
+    if (mode === 'pixel' && !name.startsWith('plant-') && !name.startsWith('item-')) { w = Math.round(w * 0.7); h = Math.round(h * 0.7); } // creatures render at 65% in pixel art
     const clip = { x: Math.max(0, Math.min(900 - w, c[0] - w / 2)), y: Math.max(0, Math.min(520 - h, c[1] - h / 2)), width: w, height: h };
     await p.screenshot({ path: path.join(OUT, name + '.png'), clip });
     console.log('ok', name);
@@ -71,6 +72,17 @@ const S = require('../web/js/species.js');
     spawn: [`s.command({ type: 'addCritter', species: 'spawn', x: CX, y: CY });`, 120, 80],
   };
   for (const c of S.critters) await shot('wild-' + c.id, crit[c.id][0], crit[c.id][1], crit[c.id][2]);
+  const items = {
+    leaf: [`for (let k = 0; k < 7; k++) s.command({ type: 'addDebris', kind: 'leaf', x: CX - 45 + (k % 4) * 30, y: CY - 15 + Math.floor(k / 4) * 30 });`, 170, 110],
+    twig: [`s.command({ type: 'addDebris', kind: 'twig', x: CX - 20, y: CY }); s.command({ type: 'addDebris', kind: 'twig', x: CX + 30, y: CY + 20 });`, 170, 110],
+    drift: [`s.command({ type: 'addDebris', kind: 'drift', x: CX, y: CY }); st.debris[0].size = 120; st.debris[0].rot = 0.3;`, 220, 120],
+    aerator: [`s.command({ type: 'placeDevice', kind: 'aerator', x: CX, y: CY });`, 140, 100],
+    filter: [`s.command({ type: 'placeDevice', kind: 'filter', x: CX, y: CY });`, 150, 100],
+    uv: [`s.command({ type: 'placeDevice', kind: 'uv', x: CX, y: CY });`, 120, 80],
+    dead: [`s.command({ type: 'addFish', species: 'kohaku', x: CX + 80, y: CY + 10 }); const f = st.fish[0]; f.size = 180; f.heading = 0.2; f.dead = true; f.decay = 0.15; f.depth = 0;
+      for (let i = 0; i < f.pts.length / 2; i++) { f.pts[i * 2] = f.x - Math.cos(0.2) * i * 180 / 13; f.pts[i * 2 + 1] = f.y - Math.sin(0.2) * i * 180 / 13; }`, 300, 150],
+  };
+  for (const [k, v] of Object.entries(items)) await shot('item-' + k, v[0], v[1], v[2]);
   }
   await browser.close();
 })();
