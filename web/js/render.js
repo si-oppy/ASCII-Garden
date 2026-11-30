@@ -165,6 +165,7 @@
       this.BANK = new Uint8Array(n); this.BCH = new Uint8Array(n); this.BFG = new Uint16Array(n); this.DEPTH = new Float32Array(n);
       this.FX = new Float32Array(n); this.FY = new Float32Array(n); this.WHITE = new Float32Array(n); this.SHORE = new Float32Array(n);
       this.RIP = new Float32Array(n); this.RANG = new Float32Array(n);
+      this.SCH = new Uint8Array(n); this.SFG = new Uint16Array(n); this.CAU = new Uint8Array(n); this.FD = new Float32Array(n); this.fcells = [];
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       this.buildStatic();
     }
@@ -461,6 +462,7 @@
       this.Z.fill(0);
       this.ripples(st.rip, t);
       this.water(t);
+      this.SCH.set(this.CH); this.SFG.set(this.FG); // the surface layer, re-applied over submerged fish
       const geo = st.fish.map((f) => this.fishGeom(f));
       this.lastFish = geo;
       if (this.settings.shadows) for (const g of geo) this.fishShadow(g);
@@ -471,7 +473,9 @@
       const layer = geo.map((g) => ({ depth: g.depth, g }));
       for (const c of crit) if (c.code === 1 && c.state !== 2) layer.push({ depth: Math.max(0, c.a), c });
       layer.sort((a, b) => b.depth - a.depth);
+      this.fcells = [];
       for (const L of layer) L.g ? this.drawFish(L.g) : this.drawCritter(L.c);
+      this.surfaceOverFish();
       this.drawCritters(crit, 'surface');
       this.drawDebris(st.deb || []);
       this.drawDevices(t);
@@ -551,6 +555,7 @@
             continue;
           }
           const d = this.DEPTH[i], fx = this.FX[i], fy = this.FY[i], sp = Math.hypot(fx, fy), rp = RIP[i];
+          this.CAU[i] = 0;
           let br = SBG[i * 3], bgg = SBG[i * 3 + 1], bb = SBG[i * 3 + 2];
           // pond condition: sludge on the bottom, green algae and brown silt in the water
           if (ecoT) {
@@ -563,7 +568,7 @@
           if (d < 0.45 && act > 0 && !(this.pixel && (c & 1 || r & 1) && this.CBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] === 0)) {
             const cz = Math.abs(N.noise3(px * 0.035 + tt * 0.08, py * 0.035, tt * 0.35)) + Math.abs(N.noise3(px * 0.05, py * 0.05 - tt * 0.06, tt * 0.3 + 9)) * 0.6;
             if (this.pixel && !(c & 1) && !(r & 1)) this.CBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] = cz < 0.1 ? 1 : 0;
-            if (cz < 0.07) { const k = ((0.45 - d) / 0.45) * 0.28; br += (gl[0] - br) * k; bgg += (gl[1] - bgg) * k; bb += (gl[2] - bb) * k; }
+            if (cz < 0.07) { this.CAU[i] = 1; const k = ((0.45 - d) / 0.45) * 0.28; br += (gl[0] - br) * k; bgg += (gl[1] - bgg) * k; bb += (gl[2] - bb) * k; }
           }
           if (rp > 0) { const k = Math.min(1, rp) * 0.22; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
           const white = this.WHITE[i];
@@ -707,7 +712,7 @@
     }
 
     fishShadow(g) {
-      const off = 5 + (1 - g.depth) * 14, k = 0.74 + g.depth * 0.16;
+      const dd = Math.max(0, g.depth), off = 4 + (1 - dd) * 16, k = 0.88 - dd * 0.2;
       const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8 + (g.lift || 0)), B = this.pixel ? 2 : 1;
       for (let by = r0; by <= r1; by += B) for (let bx = c0; bx <= c1; bx += B) {
         if (this.sample(g, (bx + B * 0.5) * this.cw - off, (by + B * 0.5) * this.ch - off * 0.8 - (g.lift || 0)) !== 2) continue;
@@ -728,16 +733,21 @@
       const turb = this.eco ? this.eco.r.turb / 100 : 0;
       const dead = g.health < 0, decay = dead ? -1 - g.health : 0, pale = dead ? 0.55 + decay * 0.35 : Math.max(0, 1 - g.health) * 0.35;
       const air = g.lift > 0, zf = air ? 8 : 2;
-      const fade = air ? 0 : Math.min(0.92, 0.04 + g.depth * 0.38 + turb * g.depth * 0.6 + (dead ? decay * 0.45 : 0)), finA = spec.finAlpha * (1 - g.depth * 0.55) * (dead ? 0.6 : 1);
+      const dz = Math.max(0, g.depth), surf = !air && dz < 0.07 ? 1 - dz / 0.07 : 0; // surf: back breaking the surface
+      const fade = air ? 0 : Math.min(0.9, 0.05 + Math.pow(dz, 0.85) * 0.62 + turb * dz * 0.6 + (dead ? decay * 0.45 : 0)), finA = spec.finAlpha * (1 - dz * 0.7) * (dead ? 0.6 : 1);
+      const putF = (i, chr, fg, bg) => { this.put(i, chr, fg, bg, zf); if (this.Z[i] === zf) { this.FD[i] = air ? -1 : dz; this.fcells.push(i); } };
       const sel = g.id === this.selectedId || g.id === this.hoverId;
       const margin = Math.hypot(cw, ch) * 0.5;
       const gillPx = Math.max(cw * 0.45, g.size * 0.012);
       const shadeCol = (col, sd, wb) => {
-        let c = this.lit(mul(pale ? mix(col, dead ? [226, 220, 204] : [200, 196, 186], pale) : col, 0.62 + 0.38 * Math.sqrt(Math.max(0, 1 - sd * sd)) + (sd < 0 ? 0.04 : -0.04)));
+        const shade = 0.62 + 0.38 * Math.sqrt(Math.max(0, 1 - sd * sd)) + (sd < 0 ? 0.04 : -0.04);
+        let c = this.lit(mul(pale ? mix(col, dead ? [226, 220, 204] : [200, 196, 186], pale) : col, shade + (0.86 - shade) * dz * 0.6)); // depth flattens the shading
+        if (surf && Math.abs(sd) < 0.4) c = mix(c, [255, 255, 255], 0.2 * surf); // wet sheen on a surfacing back
         if (sel) c = mix(c, [255, 255, 255], 0.15);
         return mix(c, wb, fade);
       };
-      const bgOf = (c, wb) => mix(wb, mul(c, 0.8), 0.55 * (1 - g.depth * 0.6));
+      const bgOf = (c, wb) => mix(wb, mul(c, 0.8), 0.55 * (1 - dz * 0.75));
+      const foam = this.theme.foam;
       const wob = (0.2 + g.depth * 0.8) * this.settings.waterActivity * 3.2, tw = this.t * 0.9;
       const BL = this.pixel ? 4 : 1, bm2 = margin * BL + wob;
       for (let by = r0; by <= r1; by += BL) for (let bx = c0; bx <= c1; bx += BL) {
@@ -765,23 +775,23 @@
           const s = centre ? cs : g.hs, sd = centre ? csd : 0.8;
           g.hk = centre ? ck : g.hk;
           const ca = shadeCol(centre ? spec.pattern(s, sd, seed) : firstCol, sd, wb);
-          if (bm !== FULL) { this.put(i, this.GLYPH[bm], ca, null, zf); continue; }
+          if (bm !== FULL) { putF(i, this.GLYPH[bm], surf ? mix(ca, foam, 0.4 * surf) : ca, null); continue; } // meniscus where the back breaks the water
           const as = Math.abs(sd), k0 = g.hk;
           const spineAng = Math.atan2(g.Q[k0 * 2 + 3] - g.Q[k0 * 2 + 1], g.Q[k0 * 2 + 2] - g.Q[k0 * 2]);
           let chr, col = ca;
           const gillS = 0.16 + 0.07 * as * as;
           if (Math.abs(s - gillS) * g.size < gillPx && as < 0.9) { chr = dirChar(spineAng + Math.PI / 2); col = mul(ca, 0.72); }
           else if (s > 0.3 && s < 0.64 && as * g.wmax < ch * 0.32 && g.wmax > ch * 0.55) { chr = dirChar(spineAng); col = mul(ca, 0.8); }
-          else if (s < gillS) { this.put(i, as > 0.75 ? 58 : 32, col, mix(wb, ca, 0.85), zf); continue; } // smooth head
+          else if (s < gillS) { putF(i, as > 0.75 ? 58 : 32, col, mix(wb, ca, 0.85 - dz * 0.4)); continue; } // smooth head
           else chr = FISH_FILL[as < 0.38 ? 0 : as < 0.7 ? 1 : as < 0.88 ? 2 : 3];
-          this.put(i, chr, col, bgOf(ca, wb), zf);
+          putF(i, chr, col, bgOf(ca, wb));
           continue;
         }
         if (this.Z[i] > zf) continue;
         this.sample(g, x, y);
         const col = mix(wb, this.lit(spec.fin), finA);
         const n = popcount(fm);
-        this.put(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null, zf);
+        putF(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null);
       }
       }
       // eyes, with a highlight on large fish
@@ -800,6 +810,25 @@
           const bx = hx + Math.cos(a) * L, by = hy + Math.sin(a) * L, i = this.idx(Math.floor(bx / cw), Math.floor(by / ch));
           if (i >= 0 && this.Z[i] < zf) this.put(i, dirChar(a), mix(this.lit(spec.pattern(0.02, 0, seed)), this.wb(i), 0.35 + fade), null, zf);
         }
+      }
+    }
+
+    // The water surface sits on top of submerged fish: glints and ripples pass over them (more the deeper they
+    // are) and caustic light plays across fish in shallow, sunlit water.
+    surfaceOverFish() {
+      const FG = this.FG, BG = this.BG, CH = this.CH, Z = this.Z, frame = Math.floor((this.t || 0) * 6);
+      const un = (k) => [((k >> 10) & 31) * 8.226, ((k >> 5) & 31) * 8.226, (k & 31) * 8.226];
+      const mixp = (a, b, t) => { const A = un(a), B = un(b); return pack(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t); };
+      const bright = (k, f) => { const A = un(k); return pack(A[0] * f, A[1] * f, A[2] * f); };
+      for (const i of this.fcells) {
+        if (Z[i] !== 2) continue;
+        const d = this.FD[i]; if (d < 0) continue;
+        if (this.CAU[i] && d < 0.6) { const f = 1 + 0.28 * (1 - d / 0.6); FG[i] = bright(FG[i], f); BG[i] = bright(BG[i], f); }
+        const sch = this.SCH[i];
+        if (sch === 32 || d < 0.04) continue;
+        const k = clamp(0.18 + d * 0.6, 0.18, 0.65);
+        if (this.pixel) { FG[i] = mixp(FG[i], this.SFG[i], k * 0.7); BG[i] = mixp(BG[i], this.SFG[i], k * 0.5); }
+        else if (N.hash2(i, frame, 5) < 0.2 + d * 0.45) { CH[i] = sch; FG[i] = mixp(FG[i], this.SFG[i], 0.55); }
       }
     }
 

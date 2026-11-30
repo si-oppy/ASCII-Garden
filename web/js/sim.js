@@ -296,6 +296,7 @@
       }
 
       if (st.settings.wakes && f.depth < 0.25 && sn > 0.9 && rng() < dt * 4) addRipple(f.x, f.y, 0.25, 60);
+      if (st.settings.wakes && f.depth < 0.06 && f.v > 8 && rng() < dt * 1.5) addRipple(f.x + hx * sz * 0.1, f.y + hy * sz * 0.1, 0.2, 35); // back breaking the surface
       // leaps: spontaneous, startled, or at a low-flying dragonfly
       if ((f.health == null || f.health > 0.6) && f.depth < 0.45 && terr.depthAt(f.x, f.y) > 0.15) {
         const jr = JUMP_RATE[f.species] || 0.0006;
