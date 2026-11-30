@@ -15,6 +15,8 @@ watch it live on its own.
 |---|---|
 | ![Day](docs/day.png) | ![Night](docs/night.png) |
 
+![Streams and rocks](docs/streams.png)
+
 ![Multi-monitor](docs/multi-monitor.png)
 
 ![Interact mode](docs/interact.png)
@@ -26,6 +28,12 @@ watch it live on its own.
 - **Live wallpaper** on Windows, macOS and Linux, plus a web version for Lively Wallpaper and Wallpaper Engine
 - **Multi-monitor:** one continuous pond; fish and animals swim from screen to screen
 - **Smooth animation:** fish bend as they turn, with swaying tails, flapping fins and shadows
+- **Shape your pond:** dig water or raise land, change the depth, place rocks, and draw streams; pick a small,
+  medium, large or full-screen pond
+- **Flowing water:** streams push currents through the pond that follow the banks and swirl around rocks;
+  fish face into the current and food, bugs and ripples drift with it
+- **ASCII water:** depth colours, current streaks, whitewater behind rocks, light patterns on the shallow bottom,
+  lapping at the shore, and wobble on everything below the surface
 - **11 fish:** seven koi varieties, goldfish, comet, shubunkin and golden orfe
 - **14 plants:** lilies, lotus, duckweed, cattails, reeds, papyrus, iris, eelgrass, stones and more
 - **Wildlife:** turtles, frogs, water striders, whirligig beetles, dragonflies, snails and tadpoles
@@ -118,6 +126,7 @@ The pond sits behind your desktop icons, and the app lives in the **system tray*
 | `5` | Wildlife | Pick an animal, click to release it |
 | `6` | Inspect | Click a fish or animal to rename, edit or release it |
 | `7` | Remove | Click a plant, fish or animal |
+| `8` | Shape | Dig water, fill land, deepen, make shallower, draw streams, add or remove rocks |
 | `S` / `?` / `H` | | Settings / help / hide toolbar |
 
 **Every hotkey can be rebound** in the settings menu: select one, press Enter, then press the new combo

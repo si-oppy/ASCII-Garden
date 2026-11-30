@@ -21,6 +21,7 @@
     { id: 'wild', label: 'Tool: wildlife', def: '5' },
     { id: 'select', label: 'Tool: inspect', def: '6' },
     { id: 'remove', label: 'Tool: remove', def: '7' },
+    { id: 'shape', label: 'Tool: shape pond', def: '8' },
     { id: 'settings', label: 'Settings', def: 'S' },
     { id: 'help', label: 'Help', def: 'Shift+/' },
     { id: 'hide', label: 'Hide toolbar', def: 'H' },

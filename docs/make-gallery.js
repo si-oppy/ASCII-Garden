@@ -14,7 +14,8 @@ const S = require('../web/js/species.js');
   await p.evaluate(() => {
     document.getElementById('ui').style.display = 'none';
     window.__pond.realTick = window.__pond.sim.tick;
-    window.__pond.sim.command({ type: 'settings', patch: { theme: 'day', banks: false, ecosystem: false, fireflies: false, waterActivity: 0.6, fontSize: 12 } });
+    window.__pond.sim.command({ type: 'settings', patch: { theme: 'day', ecosystem: false, fireflies: false, waterActivity: 0.6, fontSize: 12 } });
+    window.__pond.sim.command({ type: 'terrainPreset', size: 'full' }); window.__pond.sim._state.terrain.streams = []; window.__pond.sim._state.terrain.rock.fill(0); window.__pond.sim._state.terrain.recomputeFlow(); window.__pond.sim._state.terrain.version++;
   });
   const CX = 450, CY = 260;
   async function shot(name, setup, w, h, centre) {

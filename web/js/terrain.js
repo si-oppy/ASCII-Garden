@@ -1,0 +1,229 @@
+/* Pond terrain: a tile grid over the monitor layout holding water depth (0 = land), rocks and
+   user-drawn streams, plus the flow field those streams create. Shared by sim and renderer. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'));
+  else root.PondTerrain = factory(root.PondNoise);
+})(typeof self !== 'undefined' ? self : this, function (N) {
+  'use strict';
+  const TILE = 16, STREAM_SPEED = 75;
+  const PRESETS = { small: 300, medium: 150, large: 50, full: 0 }; // bank width in px
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+  const b64enc = (u8) => {
+    if (typeof Buffer !== 'undefined') return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('base64');
+    let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s);
+  };
+  const b64dec = (str) => {
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(str, 'base64'));
+    const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u;
+  };
+
+  function base(rects, dims) {
+    const T = dims ? { ...dims } : (() => {
+      const x0 = Math.floor(Math.min(...rects.map((r) => r.x)) / TILE) * TILE, y0 = Math.floor(Math.min(...rects.map((r) => r.y)) / TILE) * TILE;
+      const x1 = Math.max(...rects.map((r) => r.x + r.w)), y1 = Math.max(...rects.map((r) => r.y + r.h));
+      return { tile: TILE, x0, y0, cols: Math.ceil((x1 - x0) / TILE), rows: Math.ceil((y1 - y0) / TILE) };
+    })();
+    T.tile = TILE; T.rects = rects;
+    const n = T.cols * T.rows;
+    T.depth = T.depth || new Float32Array(n); T.rock = T.rock || new Uint8Array(n);
+    T.fx = T.fx || new Float32Array(n); T.fy = T.fy || new Float32Array(n);
+    T.streams = T.streams || []; T.version = T.version || 1;
+    T.inUnion = (x, y) => { for (const r of rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true; return false; };
+    // bilinear sample of a tile array at world coords
+    T.sample = (arr, x, y) => {
+      const u = (x - T.x0) / TILE - 0.5, v = (y - T.y0) / TILE - 0.5;
+      const i0 = clamp(Math.floor(u), 0, T.cols - 1), j0 = clamp(Math.floor(v), 0, T.rows - 1);
+      const i1 = Math.min(T.cols - 1, i0 + 1), j1 = Math.min(T.rows - 1, j0 + 1), a = clamp(u - i0, 0, 1), b = clamp(v - j0, 0, 1);
+      const c = T.cols;
+      return (arr[j0 * c + i0] * (1 - a) + arr[j0 * c + i1] * a) * (1 - b) + (arr[j1 * c + i0] * (1 - a) + arr[j1 * c + i1] * a) * b;
+    };
+    // smoothstep-weighted sample (rounder shapes for masks such as rocks)
+    T.sampleSmooth = (arr, x, y) => {
+      const u = (x - T.x0) / TILE - 0.5, v = (y - T.y0) / TILE - 0.5;
+      const i0 = clamp(Math.floor(u), 0, T.cols - 1), j0 = clamp(Math.floor(v), 0, T.rows - 1);
+      const i1 = Math.min(T.cols - 1, i0 + 1), j1 = Math.min(T.rows - 1, j0 + 1);
+      let a = clamp(u - i0, 0, 1), b = clamp(v - j0, 0, 1); a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b);
+      const c = T.cols;
+      return (arr[j0 * c + i0] * (1 - a) + arr[j0 * c + i1] * a) * (1 - b) + (arr[j1 * c + i0] * (1 - a) + arr[j1 * c + i1] * a) * b;
+    };
+    T.tileIdx = (x, y) => { const i = Math.floor((x - T.x0) / TILE), j = Math.floor((y - T.y0) / TILE); return i < 0 || j < 0 || i >= T.cols || j >= T.rows ? -1 : j * T.cols + i; };
+    T.depthAt = (x, y) => (T.inUnion(x, y) ? T.sample(T.depth, x, y) : 0);
+    T.rockAt = (x, y) => { const i = T.tileIdx(x, y); return i >= 0 && T.rock[i] === 1; };
+    T.wet = (x, y, minD) => T.inUnion(x, y) && !T.rockAt(x, y) && T.sample(T.depth, x, y) > (minD || 0.04);
+    T.flowAt = (x, y, out) => { out[0] = T.sample(T.fx, x, y); out[1] = T.sample(T.fy, x, y); return out; };
+    return T;
+  }
+
+  function create(rects) {
+    const T = base(rects);
+    const n = T.cols * T.rows;
+    let flowDirty = false;
+
+    T.generate = (preset, seed) => {
+      const bank = PRESETS[preset] != null ? PRESETS[preset] : PRESETS.large, sd = seed || 1;
+      const dirs = []; for (let k = 0; k < 16; k++) dirs.push([Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
+      const radii = [8, 16, 32, 64, 128, 256, 512];
+      T.rock.fill(0); T.streams = [];
+      for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
+        const x = T.x0 + (i + 0.5) * TILE, y = T.y0 + (j + 0.5) * TILE, k = j * T.cols + i;
+        if (!T.inUnion(x, y)) { T.depth[k] = 0; continue; }
+        let D = 700;
+        for (const q of dirs) {
+          let r = 0; while (r < radii.length && radii[r] < D && T.inUnion(x + q[0] * radii[r], y + q[1] * radii[r])) r++;
+          if (r === radii.length || radii[r] >= D) continue;
+          let lo = r ? radii[r - 1] : 0, hi = radii[r];
+          for (let it = 0; it < 5; it++) { const m = (lo + hi) / 2; if (T.inUnion(x + q[0] * m, y + q[1] * m)) lo = m; else hi = m; }
+          D = Math.min(D, hi);
+        }
+        const nz = N.noise3(i * 0.07, j * 0.07, sd) * 0.9 + N.noise3(i * 0.22, j * 0.22, sd + 3) * 0.3;
+        const edge = bank ? bank * (1 + nz * 0.55) : 4;
+        T.depth[k] = D > edge ? clamp(0.14 + (D - edge) / 280 + nz * 0.15, 0.1, 1) : 0;
+      }
+      // a few rock outcrops in the shallows
+      const rng = N.mulberry32(sd * 977 + n);
+      const outcrops = Math.round(n / 2500);
+      for (let o = 0; o < outcrops; o++) {
+        for (let tries = 0; tries < 40; tries++) {
+          const k = Math.floor(rng() * n);
+          if (T.depth[k] > 0.05 && T.depth[k] < 0.3) { T.paint('rock', T.x0 + (k % T.cols + 0.5) * TILE, T.y0 + (Math.floor(k / T.cols) + 0.5) * TILE, TILE * (1 + rng() * 1.6)); break; }
+        }
+      }
+      // an inlet stream feeding the pond from the top of the biggest screen
+      if (preset !== 'full') {
+        const r = rects.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+        const pts = []; let x = r.x + r.w * 0.28, y = r.y + 2;
+        for (let s = 0; s < 40; s++) {
+          pts.push(Math.round(x), Math.round(y));
+          if (T.sample(T.depth, x, y) > 0.5 && s > 11) break;
+          x += Math.sin(s * 0.7 + sd) * 18; y += 26;
+        }
+        T.addStream(pts, 34);
+      }
+      T.recomputeFlow(); T.version++;
+    };
+
+    // brush painting; r in px, falloff toward the edge
+    T.paint = (op, x, y, r) => {
+      const i0 = Math.max(0, Math.floor((x - r - T.x0) / TILE)), i1 = Math.min(T.cols - 1, Math.floor((x + r - T.x0) / TILE));
+      const j0 = Math.max(0, Math.floor((y - r - T.y0) / TILE)), j1 = Math.min(T.rows - 1, Math.floor((y + r - T.y0) / TILE));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const cx = T.x0 + (i + 0.5) * TILE, cy = T.y0 + (j + 0.5) * TILE, d = Math.hypot(cx - x, cy - y);
+        if (d > r) continue;
+        const k = j * T.cols + i, f = 1 - d / r, dep = T.depth[k];
+        if (op === 'water') { T.depth[k] = Math.min(1, Math.max(dep, 0.14) + 0.07 * f); if (f > 0.3) T.rock[k] = 0; }
+        else if (op === 'land') { const nd = dep - 0.12 * f - 0.02; T.depth[k] = nd < 0.08 ? 0 : nd; }
+        else if (op === 'deepen') { if (dep > 0) T.depth[k] = Math.min(1, dep + 0.05 * f); }
+        else if (op === 'shallow') { if (dep > 0) T.depth[k] = Math.max(0.1, dep - 0.05 * f); }
+        else if (op === 'rock') { if (f > 0.2) T.rock[k] = 1; }
+        else if (op === 'unrock') { if (f > 0.2) T.rock[k] = 0; }
+        else if (op === 'smooth') {
+          let s = 0, c = 0;
+          for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const q = (j + dj) * T.cols + i + di; if (i + di >= 0 && i + di < T.cols && j + dj >= 0 && j + dj < T.rows) { s += T.depth[q]; c++; } }
+          T.depth[k] = dep + (s / c - dep) * 0.3 * f;
+        }
+      }
+      flowDirty = true; T.version++;
+    };
+
+    const forSegments = (pts, w, fn) => {
+      for (let s = 0; s + 3 < pts.length; s += 2) {
+        const ax = pts[s], ay = pts[s + 1], bx = pts[s + 2], by = pts[s + 3], L = Math.hypot(bx - ax, by - ay) || 1;
+        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - w - T.x0) / TILE)), i1 = Math.min(T.cols - 1, Math.floor((Math.max(ax, bx) + w - T.x0) / TILE));
+        const j0 = Math.max(0, Math.floor((Math.min(ay, by) - w - T.y0) / TILE)), j1 = Math.min(T.rows - 1, Math.floor((Math.max(ay, by) + w - T.y0) / TILE));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const px = T.x0 + (i + 0.5) * TILE - ax, py = T.y0 + (j + 0.5) * TILE - ay;
+          const t = clamp((px * (bx - ax) + py * (by - ay)) / (L * L), 0, 1);
+          const d = Math.hypot(px - (bx - ax) * t, py - (by - ay) * t);
+          if (d < w) fn(j * T.cols + i, d / w, (bx - ax) / L, (by - ay) / L);
+        }
+      }
+    };
+    T.addStream = (pts, w) => {
+      if (!pts || pts.length < 4) return;
+      w = clamp(w || 30, 12, 160);
+      T.streams.push({ pts: pts.map(Math.round), w });
+      forSegments(pts, w * 0.75, (k, q) => { if (T.inUnion(T.x0 + (k % T.cols + 0.5) * TILE, T.y0 + (Math.floor(k / T.cols) + 0.5) * TILE)) { T.depth[k] = Math.max(T.depth[k], 0.3 + 0.2 * (1 - q)); T.rock[k] = 0; } });
+      flowDirty = true; T.version++;
+    };
+    T.eraseStreams = (x, y, r) => {
+      const before = T.streams.length;
+      T.streams = T.streams.filter((s) => { for (let k = 0; k < s.pts.length; k += 2) if (Math.hypot(s.pts[k] - x, s.pts[k + 1] - y) < r + s.w * 0.5) return false; return true; });
+      if (T.streams.length !== before) { flowDirty = true; T.version++; }
+    };
+
+    // Flow: stream sources diffused through the water, deflected along banks and around rocks.
+    T.recomputeFlow = () => {
+      const C = T.cols, R = T.rows, fx = T.fx, fy = T.fy;
+      const wet = new Uint8Array(n), sx = new Float32Array(n), sy = new Float32Array(n), src = new Float32Array(n);
+      for (let k = 0; k < n; k++) wet[k] = T.depth[k] > 0.04 && !T.rock[k] ? 1 : 0;
+      for (const s of T.streams) forSegments(s.pts, s.w, (k, q, dx, dy) => {
+        const f = Math.pow(1 - q, 0.6);
+        sx[k] += dx * f * STREAM_SPEED; sy[k] += dy * f * STREAM_SPEED; src[k] = Math.max(src[k], f);
+      });
+      for (let k = 0; k < n; k++) { const m = Math.hypot(sx[k], sy[k]); if (m > STREAM_SPEED * 1.15) { sx[k] *= STREAM_SPEED * 1.15 / m; sy[k] *= STREAM_SPEED * 1.15 / m; } }
+      fx.set(sx); fy.set(sy);
+      const tx = new Float32Array(n), ty = new Float32Array(n);
+      for (let it = 0; it < 60; it++) {
+        for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+          const k = j * C + i;
+          if (!wet[k]) { tx[k] = ty[k] = 0; continue; }
+          let ax = 0, ay = 0, c = 0;
+          if (i > 0 && wet[k - 1]) { ax += fx[k - 1]; ay += fy[k - 1]; c++; }
+          if (i < C - 1 && wet[k + 1]) { ax += fx[k + 1]; ay += fy[k + 1]; c++; }
+          if (j > 0 && wet[k - C]) { ax += fx[k - C]; ay += fy[k - C]; c++; }
+          if (j < R - 1 && wet[k + C]) { ax += fx[k + C]; ay += fy[k + C]; c++; }
+          let vx = c ? (ax / c) * 0.993 : 0, vy = c ? (ay / c) * 0.993 : 0;
+          const s = src[k] * 0.75; vx = vx * (1 - s) + sx[k] * s; vy = vy * (1 - s) + sy[k] * s;
+          // no flow into land / rocks: remove the component pointing at a dry neighbour
+          const gx = (i < C - 1 ? wet[k + 1] : 0) - (i > 0 ? wet[k - 1] : 0), gy = (j < R - 1 ? wet[k + C] : 0) - (j > 0 ? wet[k - C] : 0);
+          if (gx || gy) { const gl = Math.hypot(gx, gy), nx = gx / gl, ny = gy / gl, vn = vx * nx + vy * ny; if (vn < 0) { vx -= vn * nx; vy -= vn * ny; } }
+          tx[k] = vx; ty[k] = vy;
+        }
+        fx.set(tx); fy.set(ty);
+      }
+      flowDirty = false;
+    };
+    Object.defineProperty(T, 'flowDirty', { get: () => flowDirty });
+
+    T.serialize = () => {
+      const d = new Uint8Array(n); for (let k = 0; k < n; k++) d[k] = Math.round(T.depth[k] * 255);
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, d: b64enc(d), r: b64enc(T.rock), s: T.streams };
+    };
+    T.load = (o) => {
+      try {
+        if (!o || o.cols !== T.cols || o.rows !== T.rows || o.x0 !== T.x0 || o.y0 !== T.y0) return false;
+        const d = b64dec(o.d), r = b64dec(o.r);
+        if (d.length !== n || r.length !== n) return false;
+        for (let k = 0; k < n; k++) { T.depth[k] = d[k] / 255; T.rock[k] = r[k] ? 1 : 0; }
+        T.streams = Array.isArray(o.s) ? o.s.filter((s) => Array.isArray(s.pts) && s.pts.length >= 4).map((s) => ({ pts: s.pts.map(Number), w: clamp(+s.w || 30, 12, 160) })) : [];
+        T.recomputeFlow(); T.version++;
+        return true;
+      } catch (e) { return false; }
+    };
+    // copy what overlaps from another terrain (monitor layout changed)
+    T.inherit = (o) => {
+      for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
+        const x = T.x0 + (i + 0.5) * TILE, y = T.y0 + (j + 0.5) * TILE, q = o.tileIdx(x, y);
+        if (q >= 0 && o.inUnion(x, y)) { T.depth[j * T.cols + i] = o.depth[q]; T.rock[j * T.cols + i] = o.rock[q]; }
+      }
+      T.streams = o.streams.slice(); T.recomputeFlow(); T.version++;
+    };
+    // compact copy for renderers
+    T.forRender = () => {
+      const d = new Uint8Array(n), qx = new Int8Array(n), qy = new Int8Array(n);
+      for (let k = 0; k < n; k++) { d[k] = Math.round(T.depth[k] * 255); qx[k] = clamp(Math.round(T.fx[k]), -127, 127); qy[k] = clamp(Math.round(T.fy[k]), -127, 127); }
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), fx: qx, fy: qy, streams: T.streams };
+    };
+    return T;
+  }
+
+  function fromRender(o, rects) {
+    const n = o.cols * o.rows, depth = new Float32Array(n), fx = new Float32Array(n), fy = new Float32Array(n);
+    for (let k = 0; k < n; k++) { depth[k] = o.depth[k] / 255; fx[k] = o.fx[k]; fy[k] = o.fy[k]; }
+    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), fx, fy, streams: o.streams, version: o.version });
+    return T;
+  }
+
+  return { create, fromRender, TILE, PRESETS };
+});

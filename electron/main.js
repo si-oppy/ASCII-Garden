@@ -8,14 +8,14 @@ const fs = require('fs');
 const { createSim } = require('../web/js/sim.js');
 const winWallpaper = require('./winwallpaper.js');
 const Keys = require('../web/js/keys.js');
-const icon = require('./icon.js');
+const ASSETS = path.join(__dirname, '..', 'assets');
 
 const STATE_FILE = path.join(app.getPath('userData'), 'pond.json');
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 const START_INTERACT = process.argv.includes('--interact');
 
 let sim, tray, windows = [], mode = START_INTERACT ? 'interact' : 'wallpaper', paused = false;
-let uiState = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null };
+let uiState = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null, brush: 'water', brushSize: 80 };
 let saveTimer = null, menuWin = null, capturing = false, failedKeys = [];
 let config = loadConfig();
 
@@ -125,7 +125,7 @@ function onDisplaysChanged() {
 // ------------------------------------------------------------------ tray & settings menu
 function buildTray() {
   if (!tray) {
-    tray = new Tray(icon.nativeIcon(nativeImage, 16));
+    tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png'))); // tray@2x.png is picked up automatically
     tray.setToolTip('ASCII Garden - click for settings');
     tray.on('click', () => toggleMenu());
     tray.on('right-click', () => tray.popUpContextMenu(Menu.buildFromTemplate([
@@ -151,7 +151,7 @@ function pushMenuState() { if (menuWin && !menuWin.isDestroyed() && menuWin.isVi
 function createMenu() {
   menuWin = new BrowserWindow({
     width: 660, height: 640, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#020c0f', title: 'ASCII Garden settings', icon: icon.nativeIcon(nativeImage, 32),
+    skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#020c0f', title: 'ASCII Garden settings', icon: path.join(ASSETS, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   menuWin.loadFile(path.join(__dirname, '..', 'web', 'menu.html'));
@@ -192,21 +192,25 @@ function sendKeys(target) { (target ? [target] : windows.map((w) => w.webContent
 // ------------------------------------------------------------------ simulation loop
 function startLoop() {
   const DT = 1 / 60;
-  let last = process.hrtime.bigint(), acc = 0, lastVersion = -1, lastSaveT = 0;
+  let last = process.hrtime.bigint(), acc = 0, lastVersion = -1, lastSaveT = 0, lastTerrain = -1;
   setInterval(() => {
     const now = process.hrtime.bigint();
     acc += Math.min(0.25, Number(now - last) / 1e9); last = now;
     if (paused) { acc = 0; return; }
     while (acc >= DT) { sim.step(DT); acc -= DT; }
-    if (sim.version !== lastVersion) { lastVersion = sim.version; broadcast('pond:world', sim.worldInfo()); scheduleSave(); pushMenuState(); }
+    if (sim.version !== lastVersion) {
+      lastVersion = sim.version;
+      const withT = sim.terrainVersion !== lastTerrain; lastTerrain = sim.terrainVersion;
+      broadcast('pond:world', sim.worldInfo(withT)); scheduleSave(); pushMenuState();
+    }
     broadcast('pond:snap', sim.snapshot());
     if (sim.time - lastSaveT > 60) { lastSaveT = sim.time; saveState(); }
   }, 1000 / 60);
 }
 
 // ------------------------------------------------------------------ ipc
-const TOOLS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove'];
-ipcMain.on('pond:ready', (e) => { e.sender.send('pond:world', sim.worldInfo()); e.sender.send('pond:ui', uiState); sendKeys(e.sender); });
+const TOOLS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove', 'shape'];
+ipcMain.on('pond:ready', (e) => { e.sender.send('pond:world', sim.worldInfo(true)); e.sender.send('pond:ui', uiState); sendKeys(e.sender); });
 ipcMain.on('pond:openMenu', () => showMenu());
 // settings menu
 ipcMain.on('menu:ready', (e) => e.sender.send('menu:state', menuState()));
@@ -219,6 +223,8 @@ ipcMain.on('menu:action', (_e, id) => {
   else if (id === 'feed') feedCentre();
   else if (id === 'login' && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !app.getLoginItemSettings().openAtLogin });
   else if (id === 'clearPlants') sim.command({ type: 'clearPlants' });
+  else if (/^preset:(small|medium|large|full)$/.test(id)) sim.command({ type: 'terrainPreset', size: id.slice(7) });
+  else if (id === 'clearStreams') sim.command({ type: 'clearStreams' });
   else if (id === 'reset') sim.command({ type: 'reset' });
   else if (id === 'resetKeys') { config.hotkeys = Keys.defaults(); saveConfig(); registerGlobals(); sendKeys(); }
   else if (id === 'quit') app.quit();
@@ -243,6 +249,8 @@ ipcMain.on('pond:ui', (_e, p) => {
   if (typeof p.plant === 'string') uiState.plant = p.plant;
   if (typeof p.fish === 'string') uiState.fish = p.fish;
   if (typeof p.wild === 'string') uiState.wild = p.wild;
+  if (typeof p.brush === 'string') uiState.brush = p.brush;
+  if (typeof p.brushSize === 'number' && p.brushSize >= 16 && p.brushSize <= 400) uiState.brushSize = p.brushSize;
   if ('selected' in p) uiState.selected = typeof p.selected === 'number' ? p.selected : null;
   broadcast('pond:ui', uiState);
 });

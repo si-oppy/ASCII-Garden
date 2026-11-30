@@ -1,9 +1,9 @@
 /* Pond simulation. Runs in Electron's main process (shared by every monitor window)
    or directly in the page for browser / Lively / Wallpaper Engine use. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'), require('./species.js'), require('./wildlife.js'));
-  else root.PondSim = factory(root.PondNoise, root.PondSpecies, root.PondWildlife);
-})(typeof self !== 'undefined' ? self : this, function (N, S, W) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'), require('./species.js'), require('./wildlife.js'), require('./terrain.js'));
+  else root.PondSim = factory(root.PondNoise, root.PondSpecies, root.PondWildlife, root.PondTerrain);
+})(typeof self !== 'undefined' ? self : this, function (N, S, W, TR) {
   'use strict';
 
   const SPINE = 14;
@@ -37,15 +37,26 @@
       settings: { ...DEFAULT_SETTINGS }, time: 0, version: 1, nextId: 1, pointer: null,
     };
     const rand = (a, b) => a + (b - a) * rng();
+    st.terrain = TR.create(st.rects);
+    let terr = st.terrain, terrSent = 0, terrSentT = -1, flowT = 0;
+    const FLOW = [0, 0];
 
     function inUnion(x, y) {
       for (const r of st.rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
       return false;
     }
-    function bankPx() { return st.settings.banks ? BANK_PX : 0; }
-    function inWater(x, y, m) {
-      return inUnion(x, y) && inUnion(x - m, y) && inUnion(x + m, y) && inUnion(x, y - m) && inUnion(x, y + m) &&
-        inUnion(x - m * 0.7, y - m * 0.7) && inUnion(x + m * 0.7, y - m * 0.7) && inUnion(x - m * 0.7, y + m * 0.7) && inUnion(x + m * 0.7, y + m * 0.7);
+    function bankPx() { return 4; } // banks come from the terrain now
+    const wet = (x, y, d) => terr.wet(x, y, d);
+    function inWater(x, y, m, d) {
+      return wet(x, y, d) && wet(x - m, y, d) && wet(x + m, y, d) && wet(x, y - m, d) && wet(x, y + m, d) &&
+        wet(x - m * 0.7, y - m * 0.7, d) && wet(x + m * 0.7, y - m * 0.7, d) && wet(x - m * 0.7, y + m * 0.7, d) && wet(x + m * 0.7, y + m * 0.7, d);
+    }
+    function nearestWater(x, y, d) {
+      for (let r = 16; r < 900; r += 16) for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+        if (wet(px, py, d)) return { x: px, y: py };
+      }
+      return null;
     }
     function randomWaterPoint(m) {
       const area = st.rects.reduce((a, r) => a + r.w * r.h, 0);
@@ -59,12 +70,12 @@
       return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     }
 
-    // repulsion from the edge of the union of monitor rectangles
-    function edge(x, y, margin, look, hx, hy) {
+    // repulsion from land, rocks and the edge of the monitor layout
+    function edge(x, y, margin, look, hx, hy, minD) {
       let ex = 0, ey = 0;
       for (const d of DIRS) {
-        if (!inUnion(x + d[0] * margin, y + d[1] * margin)) { ex -= d[0] * 2.2; ey -= d[1] * 2.2; }
-        else if (!inUnion(x + d[0] * (margin + look), y + d[1] * (margin + look))) {
+        if (!wet(x + d[0] * margin, y + d[1] * margin, minD)) { ex -= d[0] * 2.2; ey -= d[1] * 2.2; }
+        else if (!wet(x + d[0] * (margin + look), y + d[1] * (margin + look), minD)) {
           const facing = Math.max(0, d[0] * hx + d[1] * hy);
           ex -= d[0] * (0.08 + facing * 1.2); ey -= d[1] * (0.08 + facing * 1.2);
         }
@@ -98,7 +109,7 @@
     function stepFish(f, dt, t) {
       const spec = S.fishById[f.species];
       const sz = f.size;
-      const margin = bankPx() + sz * 0.35;
+      const margin = 6 + sz * 0.3;
       const hx = Math.cos(f.heading), hy = Math.sin(f.heading);
       let dx = hx, dy = hy;
 
@@ -108,12 +119,16 @@
 
       // edges: look ahead and sample the boundary of the union of monitors
       const look = sz * 0.25 + f.v * 0.6;
-      const [ex, ey] = edge(f.x, f.y, margin, look, hx, hy);
+      const [ex, ey] = edge(f.x, f.y, margin, look, hx, hy, 0.1);
       dx += ex * 1.6; dy += ey * 1.6;
-      if (!inUnion(f.x, f.y)) { // lost (monitor layout changed)
-        const p = randomWaterPoint(margin); f.x = p.x; f.y = p.y; f.pts.fill(0);
+      if (!wet(f.x, f.y, 0.02)) { // stranded (terrain painted over it, or monitors changed)
+        const p = nearestWater(f.x, f.y, 0.1) || randomWaterPoint(margin); f.x = p.x; f.y = p.y;
         for (let i = 0; i < SPINE; i++) { f.pts[i * 2] = f.x; f.pts[i * 2 + 1] = f.y; }
       }
+      // currents: face upstream in strong flow (rheotaxis)
+      terr.flowAt(f.x, f.y, FLOW);
+      const fl = Math.hypot(FLOW[0], FLOW[1]);
+      if (fl > 12) { const k = Math.min(1, fl / 60) * 0.9; dx -= (FLOW[0] / fl) * k; dy -= (FLOW[1] / fl) * k; }
 
       // separation & schooling
       let sx = 0, sy = 0, ax = 0, ay = 0, cx = 0, cy = 0, nc = 0;
@@ -199,8 +214,9 @@
       const base = spec.speed * f.speedMul * st.settings.fishSpeed * (0.7 + 0.3 * sz / spec.len[1]);
       const tv = base * cruise * speedBoost * (1 - Math.min(0.5, Math.abs(f.w) * 0.15));
       f.v += (tv - f.v) * Math.min(1, dt * (tv > f.v ? (f.fleeT > 0 ? 6 : 1.6) : 0.7));
-      f.x += Math.cos(f.heading) * f.v * dt;
-      f.y += Math.sin(f.heading) * f.v * dt;
+      f.x += (Math.cos(f.heading) * f.v + FLOW[0] * 0.5) * dt;
+      f.y += (Math.sin(f.heading) * f.v + FLOW[1] * 0.5) * dt;
+      targetDepth = Math.min(targetDepth, terr.depthAt(f.x, f.y) * 0.95);
 
       const sn = f.v / sz;
       f.phase += dt * Math.PI * 2 * (0.55 + sn * 2.1);
@@ -330,6 +346,16 @@
           }
           break;
         case 'addCritter': case 'removeCritter': case 'updateCritter': wild.command(c); break;
+        case 'terrain':
+          if (!num(c.x) || !num(c.y) || !['water', 'land', 'deepen', 'shallow', 'rock', 'unrock', 'smooth'].includes(c.op)) return;
+          terr.paint(c.op, c.x, c.y, clamp(num(c.r) ? c.r : 40, 8, 300));
+          break;
+        case 'stream':
+          if (Array.isArray(c.pts) && c.pts.length >= 4 && c.pts.length <= 2000 && c.pts.every(num)) { terr.addStream(c.pts, c.w); addRipple(c.pts[0], c.pts[1], 0.5, 80); }
+          break;
+        case 'streamErase': if (num(c.x) && num(c.y)) terr.eraseStreams(c.x, c.y, clamp(num(c.r) ? c.r : 30, 4, 300)); break;
+        case 'terrainPreset': if (TR.PRESETS[c.size] != null) { terr.generate(c.size, Math.floor(rng() * 1000) + 1); changed(); } break;
+        case 'clearStreams': terr.streams = []; terr.recomputeFlow(); terr.version++; break;
         case 'clearPlants': st.plants = []; changed(); break;
         case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; changed(); break;
         case 'reset': st.fish = []; st.plants = []; st.food = []; populateDefault(); wild.load([]); wild.populate(); changed(); break;
@@ -378,10 +404,16 @@
       wild.step(dt, t);
       for (let i = st.food.length - 1; i >= 0; i--) {
         const fd = st.food[i];
-        fd.x += fd.vx * dt; fd.y += fd.vy * dt; fd.vx *= 0.995; fd.vy *= 0.995;
-        if (t - fd.t0 > 50 || !inUnion(fd.x, fd.y)) st.food.splice(i, 1);
+        terr.flowAt(fd.x, fd.y, FLOW);
+        fd.x += (fd.vx + FLOW[0]) * dt; fd.y += (fd.vy + FLOW[1]) * dt; fd.vx *= 0.995; fd.vy *= 0.995;
+        if (t - fd.t0 > 50 || !wet(fd.x, fd.y, 0.02)) st.food.splice(i, 1);
       }
       while (st.ripples.length && t - st.ripples[0].t0 > 5) st.ripples.shift();
+      // terrain edits: recompute the flow and publish at most ~8 times a second
+      if (terr.version !== terrSent && t - terrSentT > 0.12) {
+        if (terr.flowDirty) terr.recomputeFlow();
+        terrSent = terr.version; terrSentT = t; changed();
+      }
     }
 
     function snapshot() {
@@ -398,8 +430,9 @@
       return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot() };
     }
 
-    function worldInfo() {
+    function worldInfo(withTerrain) {
       return {
+        terrainVersion: terr.version, terrain: withTerrain ? terr.forRender() : undefined,
         version: st.version, rects: st.rects.map((r) => ({ ...r })), settings: { ...st.settings },
         plants: st.plants.map((p) => ({ ...p })),
         fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, seed: f.seed, name: f.name, speedMul: f.speedMul })),
@@ -411,7 +444,7 @@
       return {
         v: 1, settings: { ...st.settings },
         fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, adult: f.adult, seed: f.seed, name: f.name, speedMul: f.speedMul, x: f.x, y: f.y, heading: f.heading })),
-        critters: wild.serialize(),
+        critters: wild.serialize(), terrain: terr.serialize(),
         plants: st.plants.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, size: p.size, rot: p.rot, seed: p.seed, flower: p.flower })),
       };
     }
@@ -420,9 +453,10 @@
       try {
         if (!data || data.v !== 1) return false;
         if (data.settings) command({ type: 'settings', patch: data.settings });
+        if (!terr.load(data.terrain)) terr.generate(data.settings && data.settings.banks === false ? 'full' : 'large', 1);
         st.fish = []; st.plants = [];
         for (const f of data.fish || []) if (S.fishById[f.species] && st.fish.length < MAX_FISH) {
-          const ok = typeof f.x === 'number' && inWater(f.x, f.y, bankPx());
+          const ok = typeof f.x === 'number' && inWater(f.x, f.y, 10, 0.1);
           st.fish.push(makeFish({ ...f, x: ok ? f.x : undefined, y: ok ? f.y : undefined }));
         }
         for (const p of data.plants || []) if (inUnion(p.x, p.y) && st.plants.length < MAX_PLANTS) { const pl = makePlant(p); if (pl) st.plants.push(pl); }
@@ -436,6 +470,8 @@
     function setRects(rects) {
       if (!rects || !rects.length) return;
       st.rects = rects.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+      const old = terr;
+      terr = st.terrain = TR.create(st.rects); terr.generate('large', 1); terr.inherit(old);
       st.plants = st.plants.filter((p) => inUnion(p.x, p.y));
       changed();
     }
@@ -443,13 +479,14 @@
     function addPlant(o) { const p = makePlant(o); if (p) st.plants.push(p); return p; }
     wild = W.create({
       st, rng, rand, inUnion, inWater, randomWaterPoint, addRipple, bankPx, changed, edge, scale, addPlant,
+      flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
       randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
     });
-    if (opts.state && load(opts.state)) { /* restored */ } else { populateDefault(); wild.populate(); }
+    if (opts.state && load(opts.state)) { /* restored */ } else { terr.generate('large', 1); populateDefault(); wild.populate(); }
 
     return {
       step, snapshot, worldInfo, serialize, command, setRects,
-      get version() { return st.version; }, get _state() { return st; }, get time() { return st.time; }, get settings() { return st.settings; },
+      get version() { return st.version; }, get _state() { return st; }, get terrainVersion() { return terr.version; }, get time() { return st.time; }, get settings() { return st.settings; },
     };
   }
 

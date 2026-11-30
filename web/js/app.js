@@ -31,7 +31,7 @@
     sim = PondSim.createSim({ rects: [{ ...view }], state: saved });
     renderer = new PondRenderer(canvas, view);
     renderer.delay = 1 / 60;
-    let lastVersion = -1;
+    let lastVersion = -1, lastTerrain = -1;
     const cmd = (c) => sim.command(c);
     ui = PondUI.createUI({ renderer, canvas, cmd, interactive, electron: false });
     ui.setVisible(true);
@@ -47,7 +47,11 @@
       const t = now(); acc += Math.min(0.25, t - last); last = t;
       const dt = 1 / 60;
       while (acc >= dt) { sim.step(dt); acc -= dt; renderer.pushSnap(sim.snapshot(), now()); }
-      if (sim.version !== lastVersion) { lastVersion = sim.version; renderer.setWorld(sim.worldInfo()); setTimeout(save, 500); }
+      if (sim.version !== lastVersion) {
+        lastVersion = sim.version;
+        const tv = sim.terrainVersion, withT = tv !== lastTerrain; lastTerrain = tv;
+        renderer.setWorld(sim.worldInfo(withT)); setTimeout(save, 500);
+      }
     };
   }
 

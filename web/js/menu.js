@@ -3,7 +3,7 @@
   'use strict';
   const host = window.menuHost, K = window.PondKeys, W = 66; // inner width in columns
   const $list = document.getElementById('list'), $top = document.getElementById('top'), $foot = document.getElementById('foot');
-  let S = null, sel = 1, capture = null, confirmId = null, confirmT = 0, msg = '', msgT = 0;
+  let S = null, sel = 1, applySel = {}, capture = null, confirmId = null, confirmT = 0, msg = '', msgT = 0;
   const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const pad = (t, n) => (t.length >= n ? t.slice(0, n) : t + ' '.repeat(n - t.length));
 
@@ -17,7 +17,6 @@
       { t: 'range', k: 'waterActivity', l: 'Water motion', min: 0, max: 2.5, step: 0.05, f: (v) => v.toFixed(2) + 'x' },
       { t: 'choice', k: 'fps', l: 'Frame rate', o: [[60, '60 fps'], [30, '30 fps (battery)'], [20, '20 fps (low power)']] },
       { t: 'toggle', k: 'ecosystem', l: 'Living ecosystem' },
-      { t: 'toggle', k: 'banks', l: 'Stone banks' },
       { t: 'toggle', k: 'shadows', l: 'Fish shadows' },
       { t: 'toggle', k: 'wakes', l: 'Surface wakes' },
       { t: 'toggle', k: 'fireflies', l: 'Fireflies (dusk / night)' },
@@ -26,6 +25,8 @@
       { t: 'appToggle', id: 'paused', l: 'Pause animation', key: 'pause' },
       { t: 'action', id: 'feed', l: 'Feed the fish', key: 'feed' },
       ...(linux ? [] : [{ t: 'appToggle', id: 'login', l: 'Start with ' + (isMac ? 'macOS' : 'Windows') }]),
+      { t: 'apply', id: 'preset', l: 'Reshape pond', o: [['large', 'large'], ['medium', 'medium'], ['small', 'small'], ['full', 'full screen']] },
+      { t: 'action', id: 'clearStreams', l: 'Remove all streams', confirm: true },
       { t: 'action', id: 'clearPlants', l: 'Clear all plants', confirm: true },
       { t: 'action', id: 'reset', l: 'Reset pond to defaults', confirm: true },
       { h: 'HOTKEYS: GLOBAL (work anywhere)    Enter rebind / Del clear' },
@@ -49,6 +50,10 @@
     if (it.t === 'range') return bar(it, st[it.k]);
     if (it.t === 'choice') { const o = it.o.find((q) => q[0] === st[it.k]) || it.o[0]; return '<b class="btn" data-d="-1">&lt;</b> ' + esc(o[1]) + ' <b class="btn" data-d="1">&gt;</b>'; }
     if (it.t === 'appToggle') return S[it.id] ? '[x]' : '[ ]';
+    if (it.t === 'apply') {
+      const o = it.o[applySel[it.id] || 0];
+      return '<b class="btn" data-d="-1">&lt;</b> ' + esc(o[1]) + ' <b class="btn" data-d="1">&gt;</b> ' + (confirmId === it.id ? '<span class="w">Enter again to apply</span>' : '<span class="d">Enter to apply</span>');
+    }
     if (it.t === 'hotkey') {
       if (capture && capture.id === it.id && capture.scope === it.scope) return '<span class="w">[ press keys... Esc cancel ]</span>';
       const combo = S.hotkeys[it.scope][it.id];
@@ -91,10 +96,15 @@
     else if (it.t === 'choice') { const i = it.o.findIndex((q) => q[0] === st[it.k]); const o = it.o[(i + d + it.o.length) % it.o.length][0]; host.set({ [it.k]: o }); st[it.k] = o; }
     else if (it.t === 'toggle') { host.set({ [it.k]: !st[it.k] }); st[it.k] = !st[it.k]; }
     else if (it.t === 'appToggle') { host.action(it.id); S[it.id] = !S[it.id]; }
+    else if (it.t === 'apply') { applySel[it.id] = ((applySel[it.id] || 0) + d + it.o.length) % it.o.length; confirmId = null; }
     render();
   }
   function activate(it) {
     if (it.t === 'hotkey') { capture = { id: it.id, scope: it.scope }; host.capture(true); render(); return; }
+    if (it.t === 'apply') {
+      if (confirmId !== it.id) { confirmId = it.id; clearTimeout(confirmT); confirmT = setTimeout(() => { confirmId = null; render(); }, 3000); render(); return; }
+      confirmId = null; host.action(it.id + ':' + it.o[applySel[it.id] || 0][0]); flash('pond reshaped'); return;
+    }
     if (it.t === 'action') {
       if (it.confirm && confirmId !== it.id) { confirmId = it.id; clearTimeout(confirmT); confirmT = setTimeout(() => { confirmId = null; render(); }, 3000); render(); return; }
       confirmId = null; host.action(it.id);

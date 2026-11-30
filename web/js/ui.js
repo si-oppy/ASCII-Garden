@@ -4,13 +4,15 @@
   const S = root.PondSpecies;
   const $ = (s) => document.querySelector(s);
 
-  const K = root.PondKeys, TOOL_IDS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove'];
-  const TOOL_NAMES = { feed: 'Feed', touch: 'Touch', plant: 'Plant', fish: 'Fish', wild: 'Wildlife', select: 'Inspect', remove: 'Remove' };
+  const K = root.PondKeys, TOOL_IDS = ['feed', 'touch', 'plant', 'fish', 'wild', 'select', 'remove', 'shape'];
+  const TOOL_NAMES = { feed: 'Feed', touch: 'Touch', plant: 'Plant', fish: 'Fish', wild: 'Wildlife', select: 'Inspect', remove: 'Remove', shape: 'Shape' };
+  const BRUSHES = [['water', '~~', 'Dig water'], ['land', '##', 'Fill land'], ['deepen', 'vv', 'Deepen'], ['shallow', '^^', 'Make shallower'], ['stream', '>>', 'Draw stream (drag along the flow)'],
+    ['erase', 'x>', 'Erase stream'], ['rock', '()', 'Add rocks'], ['unrock', ' x', 'Remove rocks'], ['smooth', '==', 'Smooth depth']];
 
   function createUI(o) {
     // o: { renderer, canvas, cmd(c), shareUi(patch), interactive, electron, onDone() }
     const r = o.renderer, ui = $('#ui'), panel = $('#panel'), status = $('#status');
-    let state = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null };
+    let state = { tool: 'feed', plant: 'lily', fish: 'kohaku', wild: 'greenfrog', selected: null, brush: 'water', brushSize: 80 };
     let panelName = null, hideTimer = 0, statusTimer = 0, keys = K.defaults().local;
     const kp = (id) => K.pretty(keys[id]);
     function setKeys(map) {
@@ -37,7 +39,8 @@
       if (state.tool !== 'plant') r.ghost = null;
       if (state.selected !== prevSel && panelName === 'inspect') renderPanel();
       if (state.selected == null && panelName === 'inspect') openPanel(null);
-      if (panelName === 'plant' || panelName === 'fish' || panelName === 'wild') renderPanel();
+      if (panelName === 'plant' || panelName === 'fish' || panelName === 'wild' || panelName === 'shape') renderPanel();
+      if (state.tool !== 'shape') { r.brush = null; r.streamPreview = null; }
     }
 
     function openPanel(name) {
@@ -71,7 +74,27 @@
       panel.innerHTML = '';
       if (!panelName) return;
       const h = document.createElement('h3'); panel.appendChild(h);
-      if (panelName === 'wild') {
+      if (panelName === 'shape') {
+        h.textContent = 'Shape the pond  (click / drag on the pond)';
+        const grid = document.createElement('div'); grid.className = 'grid';
+        for (const [id, ic, name] of BRUSHES) {
+          const b = document.createElement('button');
+          b.innerHTML = `<span class="ic">${ic.replace(/</g, '&lt;')}</span>${name}`;
+          b.classList.toggle('active', state.brush === id);
+          b.onclick = () => setState({ brush: id, tool: 'shape' });
+          grid.appendChild(b);
+        }
+        panel.appendChild(grid);
+        panel.appendChild(slider('Brush size', 20, 300, 5, state.brushSize, (v) => v + 'px', (v) => setState({ brushSize: v })));
+        const row = document.createElement('div'); row.className = 'row';
+        row.insertAdjacentHTML('beforeend', '<label>Reshape pond</label>');
+        for (const [k, n] of [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['full', 'Full screen']]) row.appendChild(btn(`[${n}]`, () => { if (confirm('Reshape the whole pond (' + n.toLowerCase() + ')? Plants and fish stay.')) o.cmd({ type: 'terrainPreset', size: k }); }));
+        panel.appendChild(row);
+        panel.appendChild(btn('[Remove all streams]', () => { if (confirm('Remove every stream?')) o.cmd({ type: 'clearStreams' }); }));
+        const leg = document.createElement('div'); leg.className = 'muted'; leg.style.marginTop = '6px';
+        leg.textContent = 'Streams carve a channel and push water in the direction you drag. Water flows around rocks and along the banks; fish face into the current.';
+        panel.appendChild(leg);
+      } else if (panelName === 'wild') {
         h.textContent = 'Wildlife  (click on the pond to release; frogs dropped on a pad sit on it)';
         const grid = document.createElement('div'); grid.className = 'grid';
         for (const sp of S.critters) {
@@ -149,7 +172,6 @@
         panel.appendChild(slider('Water motion', 0, 2.5, 0.05, s.waterActivity, (v) => v.toFixed(2) + 'x', (v) => set({ waterActivity: v })));
         panel.appendChild(select('Frame rate', [['60', '60 fps'], ['30', '30 fps (battery)'], ['20', '20 fps (low power)']], String(s.fps), (v) => set({ fps: +v })));
         panel.appendChild(check('Living ecosystem', s.ecosystem, (v) => set({ ecosystem: v })));
-        panel.appendChild(check('Stone banks', s.banks, (v) => set({ banks: v })));
         panel.appendChild(check('Fish shadows', s.shadows, (v) => set({ shadows: v })));
         panel.appendChild(check('Surface wakes', s.wakes, (v) => set({ wakes: v })));
         panel.appendChild(check('Fireflies', s.fireflies, (v) => set({ fireflies: v })));
@@ -176,15 +198,16 @@
     document.querySelectorAll('#toolbar [data-tool]').forEach((b) => b.addEventListener('click', () => {
       const t = b.dataset.tool;
       setState({ tool: t });
-      if (t === 'plant' || t === 'fish' || t === 'wild') { if (panelName !== t) openPanel(t); }
+      if (t === 'plant' || t === 'fish' || t === 'wild' || t === 'shape') { if (panelName !== t) openPanel(t); }
       else if (t === 'select') { panelName = 'inspect'; renderPanel(); }
-      else if (panelName === 'plant' || panelName === 'fish' || panelName === 'wild' || panelName === 'inspect') openPanel(null);
+      else if (panelName === 'plant' || panelName === 'fish' || panelName === 'wild' || panelName === 'shape' || panelName === 'inspect') openPanel(null);
     }));
     document.querySelectorAll('#toolbar [data-panel]').forEach((b) => b.addEventListener('click', () => (b.dataset.panel === 'settings' ? openSettings() : openPanel(b.dataset.panel))));
     if (o.electron) { $('#done').classList.remove('hidden'); $('#done').onclick = () => o.onDone && o.onDone(); }
 
     // pointer interaction on the pond
     const world = (e) => ({ x: r.view.x + e.clientX, y: r.view.y + e.clientY });
+    let stroke = null;
     let down = false, lastAct = 0, lastPos = null, ptrTimer = 0, calmSince = 0, lastPtr = { x: 0, y: 0 };
     function act(p, first) {
       const now = performance.now();
@@ -196,6 +219,18 @@
         if (first || !lastPos || Math.hypot(p.x - lastPos.x, p.y - lastPos.y) > gap) { o.cmd({ type: 'plant', species: state.plant, x: p.x, y: p.y }); lastPos = p; }
       } else if (tool === 'fish') { if (first) o.cmd({ type: 'addFish', species: state.fish, x: p.x, y: p.y }); }
       else if (tool === 'wild') { if (first) o.cmd({ type: 'addCritter', species: state.wild, x: p.x, y: p.y }); }
+      else if (tool === 'shape') {
+        const R0 = state.brushSize / 2;
+        if (state.brush === 'stream') {
+          if (first) stroke = [Math.round(p.x), Math.round(p.y)];
+          else if (stroke && Math.hypot(p.x - stroke[stroke.length - 2], p.y - stroke[stroke.length - 1]) > 18) stroke.push(Math.round(p.x), Math.round(p.y));
+          r.streamPreview = stroke;
+        } else if (first || now - lastAct > 45) {
+          if (state.brush === 'erase') o.cmd({ type: 'streamErase', x: p.x, y: p.y, r: R0 });
+          else o.cmd({ type: 'terrain', op: state.brush, x: p.x, y: p.y, r: R0 });
+          lastAct = now;
+        }
+      }
       else if (tool === 'remove') { if (first || now - lastAct > 120) { o.cmd({ type: 'remove', x: p.x, y: p.y }); lastAct = now; } }
       else if (tool === 'select' && first) {
         const id = r.pickFish(p.x, p.y) ?? r.pickCritter(p.x, p.y);
@@ -207,7 +242,11 @@
       if (!o.interactive() || e.button !== 0) return;
       down = true; lastPos = null; o.canvas.setPointerCapture(e.pointerId); act(world(e), true);
     });
-    o.canvas.addEventListener('pointerup', () => { down = false; });
+    o.canvas.addEventListener('pointerup', () => {
+      down = false;
+      if (stroke && stroke.length >= 4) o.cmd({ type: 'stream', pts: stroke, w: Math.max(16, state.brushSize * 0.45) });
+      stroke = null; r.streamPreview = null;
+    });
     o.canvas.addEventListener('pointermove', (e) => {
       const p = world(e);
       if (Math.hypot(p.x - lastPtr.x, p.y - lastPtr.y) > 4) calmSince = performance.now();
@@ -215,6 +254,7 @@
       r.cursor = p;
       if (o.interactive()) {
         r.ghost = state.tool === 'plant' ? { type: state.plant, x: p.x, y: p.y, size: S.plantById[state.plant].size[1] * 0.8 } : null;
+        r.brush = state.tool === 'shape' ? { x: p.x, y: p.y, r: state.brush === 'stream' ? Math.max(16, state.brushSize * 0.45) : state.brushSize / 2, kind: state.brush } : null;
         r.hoverId = state.tool === 'select' || state.tool === 'remove' ? r.pickFish(p.x, p.y) ?? r.pickCritter(p.x, p.y) : null;
         if (down) act(p, false);
       }

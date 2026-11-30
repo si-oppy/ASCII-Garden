@@ -2,7 +2,7 @@
    monitor window draws its own slice of one continuous pond. Only changed cells are redrawn. */
 (function (root) {
   'use strict';
-  const N = root.PondNoise, S = root.PondSpecies, SIM = root.PondSim;
+  const N = root.PondNoise, S = root.PondSpecies, SIM = root.PondSim, TR = root.PondTerrain;
   const SPINE = SIM.SPINE, STRIDE = SIM.STRIDE;
   const FONT = '"Cascadia Mono","SF Mono","Consolas","DejaVu Sans Mono","Menlo","Liberation Mono",monospace';
 
@@ -94,8 +94,9 @@
       this.world = info;
       this.meta = new Map(info.fish.map((f) => [f.id, f]));
       const s = info.settings;
-      const relayout = !old || s.fontSize !== this.settings.fontSize || s.banks !== this.settings.banks || s.theme !== this.settings.theme ||
+      let relayout = !old || s.fontSize !== this.settings.fontSize || s.theme !== this.settings.theme ||
         JSON.stringify(old.rects) !== JSON.stringify(info.rects);
+      if (info.terrain) { this.terrain = TR.fromRender(info.terrain, info.rects); relayout = true; }
       this.settings = { ...s };
       this.themeName = SIM.resolveTheme(s.theme);
       this.theme = THEMES[this.themeName] || THEMES.day;
@@ -140,6 +141,7 @@
       this.CH = new Uint8Array(n); this.FG = new Uint16Array(n); this.BG = new Uint16Array(n); this.Z = new Uint8Array(n);
       this.PREV = new Float64Array(n).fill(-1); this.WB = new Float32Array(n * 3); this.SBG = new Float32Array(n * 3);
       this.BANK = new Uint8Array(n); this.BCH = new Uint8Array(n); this.BFG = new Uint16Array(n); this.DEPTH = new Float32Array(n);
+      this.FX = new Float32Array(n); this.FY = new Float32Array(n); this.WHITE = new Float32Array(n); this.SHORE = new Float32Array(n);
       this.RIP = new Float32Array(n); this.RANG = new Float32Array(n);
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       this.buildStatic();
@@ -151,47 +153,91 @@
       return false;
     }
 
+    // Static layers from the terrain: water depth colours, flow, shoreline distance, land and rocks.
     buildStatic() {
-      const th = this.theme, banks = this.settings.banks, B = SIM.BANK_PX;
-      const radii = [6, 12, 20, 30, 42, 56, 75, 100, 140, 190, 260];
-      const dirs = []; for (let i = 0; i < 16; i++) dirs.push([Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]);
-      for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
-        const i = r * this.cols + c, gx = this.gx0 + c, gy = this.gy0 + r;
-        const x = (gx + 0.5) * this.cw, y = (gy + 0.5) * this.ch;
-        let d = 320;
-        if (!this.inUnion(x, y)) d = 0;
-        else for (const q of dirs) {
-          let k = 0;
-          while (k < radii.length && radii[k] < d && this.inUnion(x + q[0] * radii[k], y + q[1] * radii[k])) k++;
-          if (k === radii.length || radii[k] >= d) continue;
-          let lo = k ? radii[k - 1] : 0, hi = radii[k];
-          for (let it = 0; it < 6; it++) { const m = (lo + hi) / 2; if (this.inUnion(x + q[0] * m, y + q[1] * m)) lo = m; else hi = m; }
-          d = Math.min(d, hi);
+      const th = this.theme, T = this.terrain, cols = this.cols, rows = this.rows, n = this.n, cw = this.cw, ch = this.ch;
+      const rockF = T ? (T.rockF || (T.rockF = Float32Array.from(T.rock))) : null;
+      const land = new Uint8Array(n), rockv = new Float32Array(n);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
+        const inU = this.inUnion(x, y);
+        const d = !inU ? 0 : T ? T.sample(T.depth, x, y) : 0.6;
+        const rk = T && inU ? T.sampleSmooth(rockF, x, y) + N.noise3(gx * 0.45, gy * 0.9, 5.5) * 0.22 + N.noise3(gx * 0.15, gy * 0.3, 1.5) * 0.15 : 0;
+        rockv[i] = rk;
+        this.DEPTH[i] = d;
+        land[i] = !inU || d < 0.05 + N.noise3(gx * 0.5, gy, 2.1) * 0.03 || rk > 0.5 ? 1 : 0;
+        if (T) { this.FX[i] = T.sample(T.fx, x, y); this.FY[i] = T.sample(T.fy, x, y); } else this.FX[i] = this.FY[i] = 0;
+      }
+      // chamfer distance transforms (px): water->land and land->water
+      const dist = (src) => {
+        const D = new Float32Array(n).fill(1e9), dg = Math.hypot(cw, ch);
+        for (let i = 0; i < n; i++) if (src[i]) D[i] = 0;
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const i = r * cols + c; let v = D[i];
+          if (c > 0) v = Math.min(v, D[i - 1] + cw);
+          if (r > 0) { v = Math.min(v, D[i - cols] + ch); if (c > 0) v = Math.min(v, D[i - cols - 1] + dg); if (c < cols - 1) v = Math.min(v, D[i - cols + 1] + dg); }
+          D[i] = v;
         }
-        const nz = N.noise3(gx * 0.11, gy * 0.22, 3.3), h = N.hash2(gx, gy, 7);
-        const thr = banks ? B * clamp(0.45 + 0.95 * (nz + 0.5) + N.noise3(gx * 0.4, gy * 0.8, 1.7) * 0.25, 0.3, 1.25) : 0;
-        let bank = 0;
-        if (banks && d < thr) bank = d < thr * 0.55 ? 2 : 1;
-        this.BANK[i] = bank;
-        const depth = clamp((d - thr) / 240, 0, 1);
-        this.DEPTH[i] = depth;
-        let bg;
-        if (bank === 2) {
-          bg = mul(th.land, 0.8 + 0.4 * h);
-          const gch = h < 0.35 ? ' ' : h < 0.55 ? ',' : h < 0.7 ? "'" : h < 0.8 ? '`' : h < 0.88 ? '"' : h < 0.97 ? ';' : '*';
-          let fg = mul(th.grass, 0.7 + 0.5 * N.hash2(gx, gy, 9));
-          if (gch === '*') fg = mul([[240, 200, 220], [250, 230, 120], [235, 235, 240]][Math.floor(N.hash2(gx, gy, 3) * 3)], th.light);
-          this.BCH[i] = C(gch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
-        } else if (bank === 1) {
-          bg = mul(th.sand, 0.75 + 0.45 * h);
-          const pch = h < 0.22 ? '.' : h < 0.34 ? 'o' : h < 0.4 ? 'O' : h < 0.47 ? ',' : h < 0.53 ? 'c' : h < 0.58 ? '0' : ' ';
-          const fg = mul(th.pebble, 0.65 + 0.55 * N.hash2(gx, gy, 5));
-          this.BCH[i] = C(pch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+        for (let r = rows - 1; r >= 0; r--) for (let c = cols - 1; c >= 0; c--) {
+          const i = r * cols + c; let v = D[i];
+          if (c < cols - 1) v = Math.min(v, D[i + 1] + cw);
+          if (r < rows - 1) { v = Math.min(v, D[i + cols] + ch); if (c < cols - 1) v = Math.min(v, D[i + cols + 1] + dg); if (c > 0) v = Math.min(v, D[i + cols - 1] + dg); }
+          D[i] = v;
+        }
+        return D;
+      };
+      const toLand = dist(land), toWater = dist(land.map((v) => 1 - v));
+      const notRock = new Uint8Array(n); for (let i = 0; i < n; i++) notRock[i] = rockv[i] > 0.5 ? 0 : 1;
+      const inRock = dist(notRock); // distance from a rock cell to its edge: used as height for dome shading
+      const sandBottom = mix(th.sand, th.shallow, 0.35);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, h = N.hash2(gx, gy, 7);
+        let bg, bank = 0;
+        if (land[i]) {
+          if (rockv[i] > 0.5) { // boulders: lit from the top-left, mossy on top
+            bank = 3;
+            const at = (dc, dr) => { const q = (r + dr) * cols + c + dc; return r + dr < 0 || r + dr >= rows || c + dc < 0 || c + dc >= cols ? 0 : inRock[q]; };
+            const hgt = clamp(inRock[i] / 22, 0, 1), slope = clamp((at(1, 1) - at(-1, -1)) / (cw + ch), -1, 1); // + = lit (top-left) face
+            const lightK = clamp(0.62 + 0.25 * hgt + 0.38 * slope + (h - 0.5) * 0.12, 0.35, 1.3);
+            const rim = inRock[i] < Math.min(cw, ch) * 0.9;
+            const gxr = at(1, 0) - at(-1, 0), gyr = at(0, 1) - at(0, -1);
+            bg = mul([112, 110, 104], lightK * th.light + 0.08);
+            let chr = rim ? dirChar(Math.atan2(gyr, gxr) + Math.PI / 2) : h < 0.1 ? '.' : h < 0.17 ? ':' : ' ';
+            let fg = mul([176, 172, 164], lightK * th.light + 0.08);
+            if (!rim && slope > 0.15 && hgt > 0.3 && h > 0.6) { chr = h > 0.85 ? '*' : '"'; fg = this.lit([100, 146, 66]); } // moss
+            if (rim) fg = slope > 0 ? mul(fg, 1.25) : mul(fg, 0.75);
+            this.BCH[i] = typeof chr === 'number' ? chr : C(chr); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+          } else if (toWater[i] < 24) { // wet margin: sand and pebbles
+            bank = 1;
+            bg = mul(th.sand, 0.75 + 0.45 * h);
+            const pch = h < 0.22 ? '.' : h < 0.34 ? 'o' : h < 0.4 ? 'O' : h < 0.47 ? ',' : h < 0.53 ? 'c' : h < 0.58 ? '0' : ' ';
+            const fg = mul(th.pebble, 0.65 + 0.55 * N.hash2(gx, gy, 5));
+            this.BCH[i] = C(pch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+          } else {
+            bank = 2;
+            bg = mul(th.land, 0.8 + 0.4 * h);
+            const gch = h < 0.35 ? ' ' : h < 0.55 ? ',' : h < 0.7 ? "'" : h < 0.8 ? '`' : h < 0.88 ? '"' : h < 0.97 ? ';' : '*';
+            let fg = mul(th.grass, 0.7 + 0.5 * N.hash2(gx, gy, 9));
+            if (gch === '*') fg = mul([[240, 200, 220], [250, 230, 120], [235, 235, 240]][Math.floor(N.hash2(gx, gy, 3) * 3)], th.light);
+            this.BCH[i] = C(gch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+          }
+          this.SHORE[i] = 0; this.WHITE[i] = 0;
         } else {
-          const lf = N.noise3(gx * 0.02, gy * 0.04, 9.1) * 0.45 + N.noise3(gx * 0.07, gy * 0.14, 2.2) * 0.12;
-          const dd = Math.sqrt(depth);
-          bg = mix(th.shallow, th.deep, clamp(dd * 0.85 + lf + 0.1, 0, 1));
+          const d = this.DEPTH[i], lf = N.noise3(gx * 0.02, gy * 0.04, 9.1) * 0.35 + N.noise3(gx * 0.07, gy * 0.14, 2.2) * 0.1;
+          bg = mix(th.shallow, th.deep, clamp(Math.pow(d, 0.75) * 0.95 + lf, 0, 1));
+          if (d < 0.32) bg = mix(bg, sandBottom, ((0.32 - d) / 0.32) * 0.5); // the bottom shows through in the shallows
+          bg = mix(bg, th.shallow, clamp(1 - toLand[i] / 40, 0, 1) * 0.25);
+          this.SHORE[i] = toLand[i];
+          // whitewater where fast water meets rocks or banks, and in the wake behind rocks
+          const sp = Math.hypot(this.FX[i], this.FY[i]);
+          let w = sp > 18 ? clamp((sp - 18) / 50, 0, 1) * clamp(1 - toLand[i] / (ch * 2.2), 0, 1) : 0;
+          if (sp > 15 && T) {
+            const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch, ux = this.FX[i] / sp, uy = this.FY[i] / sp;
+            for (const back of [14, 28]) if (T.rockAt(x - ux * back, y - uy * back)) w = Math.max(w, clamp((sp - 10) / 45, 0, 1) * (back === 14 ? 0.9 : 0.6));
+          }
+          this.WHITE[i] = w;
         }
+        this.BANK[i] = bank;
         this.SBG[i * 3] = bg[0]; this.SBG[i * 3 + 1] = bg[1]; this.SBG[i * 3 + 2] = bg[2];
       }
       this.PREV.fill(-1);
@@ -342,6 +388,7 @@
       this.drawCritters(crit, 'above');
       if (this.settings.fireflies && this.themeName !== 'day') this.drawFireflies(t);
       if (this.ghost) { this.ghostMode = true; this.drawPlant({ ...this.ghost, seed: 4242, rot: 0.6, flower: true }, t); this.ghostMode = false; }
+      this.drawBrush();
       this.labels(geo);
       this.critLabels(crit);
       this.blit();
@@ -357,7 +404,8 @@
         for (const [f, s] of rings) {
           const R = age * speed * f, width = 7 + age * 5, amp = amp0 * s * Math.exp(-age * 1.1) * clamp(R / 8, 0, 1);
           if (amp < 0.06) continue;
-          const x = rip[k], y = rip[k + 1], E = R + width;
+          const drift = this.terrain ? this.terrain.flowAt(rip[k], rip[k + 1], this._fl || (this._fl = [0, 0])) : [0, 0];
+          const x = rip[k] + drift[0] * age * 0.8, y = rip[k + 1] + drift[1] * age * 0.8, E = R + width;
           const g0 = Math.floor((x - E) / cw), g1 = Math.floor((x + E) / cw), h0 = Math.floor((y - E) / ch), h1 = Math.floor((y + E) / ch);
           for (let gy = h0; gy <= h1; gy++) for (let gx = g0; gx <= g1; gx++) {
             const i = this.idx(gx, gy); if (i < 0) continue;
@@ -369,41 +417,66 @@
       }
     }
 
+    // Water surface: flow-advected texture (two-phase flow map), streaks along currents, whitewater,
+    // shoreline lapping, caustics in the shallows and ripple rings.
     water(t) {
-      const th = this.theme, act = this.settings.waterActivity, cols = this.cols;
+      const th = this.theme, act = this.settings.waterActivity, cols = this.cols, cw = this.cw, ch = this.ch;
       const SBG = this.SBG, WB = this.WB, RIP = this.RIP, tt = t * act;
       const wfg = th.wfg, gl = th.glint, foam = th.foam;
+      const P = 2.4, cyc = t / P, ph1 = cyc - Math.floor(cyc), ph2 = (cyc + 0.5) - Math.floor(cyc + 0.5);
+      const w1 = 1 - Math.abs(2 * ph1 - 1), w2 = 1 - w1, z1 = Math.floor(cyc) * 3.17, z2 = Math.floor(cyc + 0.5) * 3.17 + 1.3;
       for (let r = 0; r < this.rows; r++) {
-        const gy = this.gy0 + r;
+        const gy = this.gy0 + r, py = (gy + 0.5) * ch;
         for (let c = 0; c < cols; c++) {
-          const i = r * cols + c, gx = this.gx0 + c;
-          if (this.BANK[i]) {
-            this.CH[i] = this.BCH[i]; this.FG[i] = this.BFG[i]; this.Z[i] = 1;
+          const i = r * cols + c, gx = this.gx0 + c, px = (gx + 0.5) * cw;
+          const bank = this.BANK[i];
+          if (bank) {
+            this.CH[i] = this.BCH[i]; this.FG[i] = this.BFG[i]; this.Z[i] = bank === 3 ? 5 : 1;
             this.BG[i] = pack(SBG[i * 3], SBG[i * 3 + 1], SBG[i * 3 + 2]);
             WB[i * 3] = SBG[i * 3]; WB[i * 3 + 1] = SBG[i * 3 + 1]; WB[i * 3 + 2] = SBG[i * 3 + 2];
             continue;
           }
-          const rp = RIP[i];
+          const d = this.DEPTH[i], fx = this.FX[i], fy = this.FY[i], sp = Math.hypot(fx, fy), rp = RIP[i];
           let br = SBG[i * 3], bgg = SBG[i * 3 + 1], bb = SBG[i * 3 + 2];
+          // caustics: thin bright lines on a shallow bottom
+          if (d < 0.45 && act > 0) {
+            const cz = Math.abs(N.noise3(px * 0.035 + tt * 0.08, py * 0.035, tt * 0.35)) + Math.abs(N.noise3(px * 0.05, py * 0.05 - tt * 0.06, tt * 0.3 + 9)) * 0.6;
+            if (cz < 0.07) { const k = ((0.45 - d) / 0.45) * 0.28; br += (gl[0] - br) * k; bgg += (gl[1] - bgg) * k; bb += (gl[2] - bb) * k; }
+          }
           if (rp > 0) { const k = Math.min(1, rp) * 0.22; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
+          const white = this.WHITE[i];
+          if (white > 0.25) { const k = white * 0.18; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
           WB[i * 3] = br; WB[i * 3 + 1] = bgg; WB[i * 3 + 2] = bb;
           this.BG[i] = pack(br, bgg, bb);
-          if (rp > 0.16) {
+          if (rp > 0.16) { // ripple rings
             const k = Math.min(1, rp);
             this.CH[i] = rp > 0.5 ? dirChar(this.RANG[i]) : rp > 0.3 ? 126 : 46;
             this.FG[i] = pack(wfg[0] + (foam[0] - wfg[0]) * k, wfg[1] + (foam[1] - wfg[1]) * k, wfg[2] + (foam[2] - wfg[2]) * k);
             continue;
           }
-          const v = N.noise3(gx * 0.07 + tt * 0.05, gy * 0.17, tt * 0.09) + 0.55 * N.noise3(gx * 0.19, gy * 0.42 - tt * 0.06, tt * 0.21 + 20);
-          const vv = v + rp;
-          let chc = 32;
-          if (vv > 0.66) chc = 126; else if (vv > 0.55) chc = 45; else if (vv > 0.47) chc = 46;
-          else if (vv < -0.72) chc = 39;
-          this.CH[i] = chc;
-          if (chc !== 32) {
-            const k = clamp((Math.abs(vv) - 0.4) * 1.8, 0, 1) * (0.5 + 0.5 * (1 - this.DEPTH[i]));
-            this.FG[i] = pack(wfg[0] + (gl[0] - wfg[0]) * k, wfg[1] + (gl[1] - wfg[1]) * k, wfg[2] + (gl[2] - wfg[2]) * k);
+          // flow-advected surface texture
+          const sx = 0.05, sy = 0.1;
+          const a1 = N.noise3((px - fx * ph1 * P) * sx, (py - fy * ph1 * P) * sy, z1 + tt * 0.06);
+          const a2 = N.noise3((px - fx * ph2 * P) * sx, (py - fy * ph2 * P) * sy, z2 + tt * 0.06);
+          const b1 = N.noise3((px - fx * ph1 * P) * sx * 2.6, (py - fy * ph1 * P) * sy * 2.6, z1 * 1.7 + tt * 0.15);
+          const b2 = N.noise3((px - fx * ph2 * P) * sx * 2.6, (py - fy * ph2 * P) * sy * 2.6, z2 * 1.7 + tt * 0.15);
+          const v = (a1 * w1 + a2 * w2) * 1.15 + (b1 * w1 + b2 * w2) * 0.6 + rp;
+          let chc = 32, k = 0, fc = wfg, tc = gl;
+          if (white > 0.3 && (v * 0.5 + 0.5) < white * 1.1) { // churning foam
+            const hsh = N.hash2(gx, gy, Math.floor(t * 6));
+            chc = white > 0.7 ? (hsh < 0.5 ? 126 : hsh < 0.8 ? 94 : 42) : hsh < 0.6 ? 126 : 45;
+            k = 0.4 + white * 0.6; tc = foam;
+          } else if (sp > 16) { // current streaks
+            const thr = 0.5 - Math.min(0.22, sp / 300);
+            if (v > thr) { chc = v > thr + 0.25 && sp > 40 ? 61 : dirChar(Math.atan2(fy, fx)); k = clamp((v - thr) * 2.2, 0.15, 1); }
+          } else if (this.SHORE[i] < cw * 1.6 && Math.sin(t * 1.4 * Math.max(0.3, act) + gx * 0.35 + gy * 0.8) > 0.55) { // lapping at the shore
+            chc = this.SHORE[i] < cw * 0.9 ? 44 : 46; k = 0.6; tc = foam;
+          } else {
+            if (v > 0.8) chc = 126; else if (v > 0.68) chc = 45; else if (v > 0.6) chc = 46;
+            if (chc !== 32) k = clamp((Math.abs(v) - 0.42) * 1.8, 0, 1) * (0.5 + 0.5 * (1 - d));
           }
+          this.CH[i] = chc;
+          if (chc !== 32) this.FG[i] = pack(fc[0] + (tc[0] - fc[0]) * k, fc[1] + (tc[1] - fc[1]) * k, fc[2] + (tc[2] - fc[2]) * k);
         }
       }
     }
@@ -529,9 +602,11 @@
         return mix(c, wb, fade);
       };
       const bgOf = (c, wb) => mix(wb, mul(c, 0.8), 0.55 * (1 - g.depth * 0.6));
+      const wob = (0.2 + g.depth * 0.8) * this.settings.waterActivity * cw * 0.45, tw = this.t * 0.9;
       for (let gy = r0; gy <= r1; gy++) for (let gx = c0; gx <= c1; gx++) {
         const i = this.idx(gx, gy); if (i < 0 || this.BANK[i]) continue;
-        const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
+        // refraction wobble: deeper fish shimmer more
+        const x = (gx + 0.5) * cw + (wob ? N.noise3(gx * 0.23, gy * 0.46, tw) * wob : 0), y = (gy + 0.5) * ch + (wob ? N.noise3(gx * 0.23 + 31, gy * 0.46, tw) * wob * 0.6 : 0);
         let bm = 0, fm = 0, firstCol = null;
         const rc = this.sample(g, x, y), cs = g.hs, csd = g.hside, ck = g.hk;
         if (rc === 2 && g.hd < g.hw - margin) bm = FULL; // deep inside: no sub-samples needed
@@ -790,6 +865,22 @@
         if (b < 0.08) continue;
         const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch)); if (i < 0) continue;
         this.put(i, b > 0.55 ? 42 : 46, mix(this.wb(i), [250, 250, 160], 0.3 + b * 0.7), null, 8);
+      }
+    }
+
+    drawBrush() {
+      const b = this.brush, col = [235, 245, 240];
+      if (b) {
+        const steps = Math.max(16, Math.round((b.r * 2 * Math.PI) / (this.cw * 1.2)));
+        for (let k = 0; k < steps; k++) {
+          const a = (k / steps) * Math.PI * 2, i = this.idx(Math.floor((b.x + Math.cos(a) * b.r) / this.cw), Math.floor((b.y + Math.sin(a) * b.r) / this.ch));
+          if (i >= 0) this.put(i, dirChar(a + Math.PI / 2), mix(this.wb(i), col, 0.7), null, 10);
+        }
+      }
+      const sp = this.streamPreview;
+      if (sp && sp.length >= 4) for (let k = 0; k + 3 < sp.length; k += 2) {
+        const ang = Math.atan2(sp[k + 3] - sp[k + 1], sp[k + 2] - sp[k]), len = Math.hypot(sp[k + 2] - sp[k], sp[k + 3] - sp[k + 1]);
+        this.stroke(sp[k], sp[k + 1], ang, len, 10, [140, 230, 255], k + 4 >= sp.length - 1 ? 62 : null);
       }
     }
 

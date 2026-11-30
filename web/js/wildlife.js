@@ -16,7 +16,7 @@
   const FROGS = ['greenfrog', 'leopardfrog', 'bullfrog'];
 
   function create(ctx) {
-    const st = ctx.st, rng = ctx.rng, rand = ctx.rand;
+    const st = ctx.st, rng = ctx.rng, rand = ctx.rand, FL = [0, 0];
     st.critters = [];
     let ecoT = 0, natT = 0;
     const plantMap = () => { const m = new Map(); for (const p of st.plants) m.set(p.id, p); return m; };
@@ -87,7 +87,10 @@
       return [ax, ay];
     }
     function relocateIfLost(c) {
-      if (!ctx.inUnion(c.x, c.y)) { const p = ctx.randomWaterPoint(ctx.bankPx() + 20); c.x = p.x; c.y = p.y; c.perch = null; c.jump = null; if (c.code === 2) c.state = 2; }
+      if (!ctx.inWater(c.x, c.y, 0, 0.02)) {
+        const p = ctx.nearestWater(c.x, c.y, 0.05) || ctx.randomWaterPoint(ctx.bankPx() + 20);
+        c.x = p.x; c.y = p.y; c.perch = null; c.jump = null; if (c.code === 2) c.state = 2; if (c.code === 1 && c.state === 2) c.state = 0;
+      }
     }
     function nibble(x, y, amt) {
       if (!eco()) return false;
@@ -200,7 +203,7 @@
       }
       if (c.state === 0) {
         c.timer -= dt;
-        const prey = adult || c.size > 22 ? nearestPrey(c, 30 + c.size * 2) : null;
+        const prey = adult || c.size > 22 ? nearestPrey(c, 25 + c.size * 0.9) : null;
         if (prey) { c.state = 4; c.act = 0.36; c.prey = prey.o.id; c.preyD = prey.d; c.heading = Math.atan2(prey.o.y - c.y, prey.o.x - c.x); return; }
         if (rng() < dt * (night ? 0.07 : 0.012) && adult) { c.state = 3; c.act = 1.6; return; }
         if (eco() && adult && c.perch && rng() < dt / 260 && count(8) < 2 && count(7) < 22 * ctx.scale() && count(2) < 10 * ctx.scale()) {
@@ -474,6 +477,9 @@
           case 7: stepTadpole(c, dt); break;
           case 8: stepSpawn(c, dt); break;
         }
+        // drift with the current
+        const k = c.code === 3 || c.code === 4 || c.code === 7 ? 0.85 : c.code === 2 && c.state === 2 ? 0.5 : c.code === 1 && c.state !== 2 ? 0.3 : c.code === 6 ? 0.05 : 0;
+        if (k) { ctx.flowAt(c.x, c.y, FL); const nx = c.x + FL[0] * k * dt, ny = c.y + FL[1] * k * dt; if (ctx.inWater(nx, ny, 0, 0.03)) { c.x = nx; c.y = ny; } }
       }
       predation(dt);
       if (eco()) natural(dt);
