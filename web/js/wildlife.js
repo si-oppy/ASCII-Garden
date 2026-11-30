@@ -110,7 +110,7 @@
         c.timer -= dt;
         if (c.target && c.target.did) { const lg = (st.debris || []).find((d) => d.id === c.target.did); if (lg) { c.x = lg.x; c.y = lg.y; } else c.timer = 0; } c.a += (-0.25 - c.a) * Math.min(1, dt * 0.8); c.b *= Math.exp(-dt * 2);
         c.heading = wrap(c.heading + Math.sin(t * 0.07 + c.seed) * 0.03 * dt);
-        if (c.timer <= 0 || (c.target && c.target.pid && !plants.get(c.target.pid) && c.target.pid > 0)) { c.state = 0; c.timer = rand(70, 200); ctx.addRipple(c.x, c.y, 0.6, 80); c.speed = base; c.target = null; }
+        if (c.timer <= 0 || (c.target && c.target.pid && !plants.get(c.target.pid) && c.target.pid > 0)) { c.state = 0; c.timer = rand(70, 200); ctx.addRipple(c.x, c.y, 0.7, 80, true); c.speed = base; c.target = null; }
         return;
       }
       const hx = Math.cos(c.heading), hy = Math.sin(c.heading);
@@ -167,7 +167,9 @@
       c.x += Math.cos(c.heading) * c.speed * dt; c.y += Math.sin(c.heading) * c.speed * dt;
       c.phase += dt * (1 + (c.speed / sz) * 7);
       c.b = clamp(c.speed / base, 0, 2);
+      const wasDeep = c.a > 0.12;
       c.a += (tgtDepth - c.a) * Math.min(1, dt * 0.35);
+      if (c.a < 0.12 && (wasDeep || rng() < dt * 0.05)) ctx.addRipple(c.x + Math.cos(c.heading) * sz * 0.6, c.y + Math.sin(c.heading) * sz * 0.6, 0.3, 45); // nose up for air
       if (c.a < 0.35 && rng() < dt * 0.4) nibble(c.x, c.y, 3);
       relocateIfLost(c);
     }
@@ -240,7 +242,7 @@
         if (u >= 1) {
           c.a = 0; c.jump = null;
           if (j.perch && plants.get(j.perch.id)) { c.perch = j.perch; c.state = 0; c.timer = rand(6, 35); ctx.addRipple(c.x, c.y, 0.25, 50); }
-          else { c.state = 2; c.timer = rand(8, 25); c.target = null; ctx.addRipple(c.x, c.y, 0.8, 85); }
+          else { c.state = 2; c.timer = rand(8, 25); c.target = null; ctx.addRipple(c.x, c.y, 0.8, 85, true); }
         }
       } else { // swimming
         c.phase += dt * 5;
@@ -284,6 +286,7 @@
         if (f) { ang = Math.atan2(c.y - f.y, c.x - f.x) + rand(-0.4, 0.4); c.timer = rand(0.15, 0.5); }
         const imp = rand(50, 140) * (c.fleeT > 0 || f ? 1.8 : 1);
         c.vx += Math.cos(ang) * imp; c.vy += Math.sin(ang) * imp; c.b = 1;
+        ctx.addRipple(c.x, c.y, 0.12, 28); // each stroke dimples the surface
       }
       const fr = Math.exp(-dt * 2.2), ox = c.x, oy = c.y;
       c.vx *= fr; c.vy *= fr; c.x += c.vx * dt; c.y += c.vy * dt; c.b *= Math.exp(-dt * 3);
@@ -304,6 +307,7 @@
       c.heading = wrap(c.heading + turn * dt);
       const sp = 55 * (c.fleeT > 0 ? 2.6 : 1);
       c.x += Math.cos(c.heading) * sp * dt; c.y += Math.sin(c.heading) * sp * dt;
+      if (rng() < dt * 0.5) ctx.addRipple(c.x, c.y, 0.12, 28);
       c.phase += dt * 8;
       if (c.fleeT > 0) c.fleeT -= dt;
       relocateIfLost(c);
@@ -557,7 +561,7 @@
       for (const c of st.critters) {
         const d = Math.hypot(c.x - x, c.y - y);
         if (d > 220) continue;
-        if (c.code === 1) { if (c.state === 2) { c.state = 0; c.timer = rand(60, 160); ctx.addRipple(c.x, c.y, 0.7, 85); c.target = null; } c.fleeT = 1.5; c.fx = x; c.fy = y; }
+        if (c.code === 1) { if (c.state === 2) { c.state = 0; c.timer = rand(60, 160); ctx.addRipple(c.x, c.y, 0.9, 85, true); c.target = null; } c.fleeT = 1.5; c.fx = x; c.fy = y; }
         else if (c.code === 2) { if (c.state === 0 || c.state >= 3) { c.state = 0; leavePerch(c, x, y); } c.fleeT = 1; }
         else if (c.code === 5) { c.state = 0; c.perch = null; c.fleeT = 0.8; c.target = { x: c.x + (c.x - x) * 3, y: c.y + (c.y - y) * 3 }; }
         else { c.fleeT = 1; c.timer = 0; c.heading = Math.atan2(c.y - y, c.x - x); }

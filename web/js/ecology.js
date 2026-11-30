@@ -280,9 +280,10 @@
       const autumn = month >= 8 && month <= 10 ? 3 : month === 11 || month <= 1 ? 0.6 : 1;
       const sc = ctx.scale();
       if (st.settings.ecosystem) {
-        if (rng() < dt * 0.006 * autumn * sc && st.debris.length < 80 * sc) addDebris('leaf');
-        if (rng() < dt * 0.0018 * sc) addDebris('twig');
-        if (rng() < dt * 0.00012 && st.debris.filter((d) => d.kind === 'drift').length < 2) addDebris('drift');
+        const fall = (d, amp, splash) => ctx.addRipple(d.x, d.y, amp, splash ? 80 : 45, splash); // things landing on the water
+        if (rng() < dt * 0.006 * autumn * sc && st.debris.length < 80 * sc) fall(addDebris('leaf'), 0.15);
+        if (rng() < dt * 0.0018 * sc) fall(addDebris('twig'), 0.35);
+        if (rng() < dt * 0.00012 && st.debris.filter((d) => d.kind === 'drift').length < 2) fall(addDebris('drift'), 1.1, true);
       }
       const tt = st.time, wx = N.noise1(tt * 0.004) * 7, wy = N.noise1(tt * 0.005 + 9) * 5;
       for (let i = st.debris.length - 1; i >= 0; i--) {

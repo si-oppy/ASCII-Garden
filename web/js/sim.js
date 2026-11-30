@@ -123,8 +123,35 @@
       changed();
     }
 
+    const JUMP_RATE = { orfe: 0.004, browntrout: 0.005, rainbowtrout: 0.006, minnow: 0.003, shiner: 0.003, dace: 0.003, chub: 0.003, pumpkinseed: 0.0015, goldfish: 0.0008, comet: 0.001, shubunkin: 0.001 };
+    const INSECT_LEAPERS = { browntrout: 1, rainbowtrout: 1, orfe: 1, chub: 1, pumpkinseed: 1 };
+    function startJump(f, ang, dist, prey) {
+      const sz = f.size * cscale();
+      f.jump = { t: 0, dur: 0.42 + sz / 650, x0: f.x, y0: f.y, x1: f.x + Math.cos(ang) * dist, y1: f.y + Math.sin(ang) * dist, prey: prey ? prey.id : null };
+      if (!wet(f.jump.x1, f.jump.y1, 0.08)) { f.jump.x1 = f.x + Math.cos(ang) * dist * 0.3; f.jump.y1 = f.y + Math.sin(ang) * dist * 0.3; }
+      f.heading = ang;
+      addRipple(f.x, f.y, Math.min(1.4, 0.5 + sz / 300), 75, true);
+    }
+    // airborne: arc along the jump, tail thrashing; splash on landing
+    function stepJump(f, dt) {
+      const j = f.jump, sz = f.size * cscale();
+      j.t += dt;
+      const u = Math.min(1, j.t / j.dur), ox = f.x, oy = f.y;
+      f.x = j.x0 + (j.x1 - j.x0) * u; f.y = j.y0 + (j.y1 - j.y0) * u;
+      for (let i = 0; i < SPINE; i++) { f.pts[i * 2] += f.x - ox; f.pts[i * 2 + 1] += f.y - oy; }
+      f.depth = -Math.sin(Math.PI * u) * (0.6 + Math.min(0.6, 60 / sz));
+      f.phase += dt * 22; f.amp = 1.2;
+      if (j.prey && u > 0.45) {
+        const prey = st.critters.find((c) => c.id === j.prey);
+        if (prey && !prey.dead && Math.hypot(prey.x - f.x, prey.y - f.y) < sz * 0.6 + 20) { prey.dead = true; f.hunger = Math.max(0, f.hunger - 0.2); }
+        j.prey = null;
+      }
+      if (u >= 1) { f.jump = null; f.depth = 0.05; addRipple(f.x, f.y, Math.min(1.8, 0.7 + sz / 220), 90, true); }
+    }
+
     function stepFish(f, dt, t) {
       if (f.dead) { stepDead(f, dt); return; }
+      if (f.jump) { stepJump(f, dt); return; }
       const spec = S.fishById[f.species];
       const sz = f.size * cscale();
       const margin = 6 + sz * 0.3;
@@ -269,6 +296,15 @@
       }
 
       if (st.settings.wakes && f.depth < 0.25 && sn > 0.9 && rng() < dt * 4) addRipple(f.x, f.y, 0.25, 60);
+      // leaps: spontaneous, startled, or at a low-flying dragonfly
+      if ((f.health == null || f.health > 0.6) && f.depth < 0.45 && terr.depthAt(f.x, f.y) > 0.15) {
+        const jr = JUMP_RATE[f.species] || 0.0006;
+        let prey = null;
+        if (INSECT_LEAPERS[f.species] && f.hunger > 0.2) for (const c of st.critters) if (c.code === 5 && !c.dead && c.state !== 1 && c.a < 0.95 && Math.abs(c.x - f.x) < 160 && Math.abs(c.y - f.y) < 160 && Math.hypot(c.x - f.x, c.y - f.y) < 150) { prey = c; break; }
+        if (prey && rng() < dt * 1.2) startJump(f, Math.atan2(prey.y - f.y, prey.x - f.x), Math.hypot(prey.x - f.x, prey.y - f.y), prey);
+        else if (rng() < dt * (jr + (f.fleeT > 0 && (spec.school > 0.5) ? 0.4 : 0))) startJump(f, f.heading, sz * 0.9 + f.v * 0.5);
+        else if (f.depth < 0.1 && f.hunger > 0.4 && rng() < dt * 0.25) addRipple(f.x + hx * sz * 0.08, f.y + hy * sz * 0.08, 0.3, 40); // sipping at the surface
+      }
       if (f.depth < 0.08 && rng() < dt * 0.15) addRipple(f.x + hx * sz * 0.05, f.y + hy * sz * 0.05, 0.35, 45);
 
       // spine: follow-the-leader with bend limit
@@ -286,9 +322,45 @@
     }
 
     // ---------- effects ----------
-    function addRipple(x, y, amp, speed) {
-      st.ripples.push({ x, y, t0: st.time, amp, speed: speed || 90 });
-      if (st.ripples.length > 70) st.ripples.shift();
+    function addRipple(x, y, amp, speed, splash) {
+      st.ripples.push({ x, y, t0: st.time, amp: Math.min(1.9, amp), speed: speed || 90, splash: !!splash });
+      if (st.ripples.length > 120) st.ripples.shift();
+    }
+
+    // ---------- things in the water disturb the current ----------
+    const OBST_R = { stone: 0.45, boulder: 0.45, flagstone: 0.4, brush: 0.35, cattail: 0.18, reed: 0.18, papyrus: 0.16, iris: 0.16, horsetail: 0.2, lotus: 0.14 };
+    let obstSig = '', obstList = [], obstT = 0, emitT = 0;
+    function syncObstacles() {
+      const list = [], parts = [];
+      for (const p of st.plants) {
+        if (OBST_R[p.type] != null) {
+          if (!wet(p.x, p.y, 0.02)) continue;
+          list.push({ x: p.x, y: p.y, r: p.size * OBST_R[p.type], id: p.id });
+        } else if (p.type === 'fallentree' || p.type === 'limb') {
+          const L = p.size * 0.5, fx = Math.cos(p.rot), fy = Math.sin(p.rot);
+          list.push({ ax: p.x - fx * L, ay: p.y - fy * L, bx: p.x + fx * L, by: p.y + fy * L, w: p.size * (p.type === 'fallentree' ? 0.05 : 0.04), id: p.id });
+        } else continue;
+        parts.push(p.id + ':' + Math.round(p.x) + ',' + Math.round(p.y) + ',' + Math.round(p.size));
+      }
+      const sig = parts.join('|');
+      if (sig !== obstSig) { obstSig = sig; obstList = list; terr.setObstacles(list); }
+    }
+    // bow waves where the current hits an obstacle; they drift away downstream
+    function emitWakes() {
+      for (const o of obstList) {
+        const pts = o.r != null ? [[o.x, o.y, o.r]] : [[o.ax, o.ay, o.w], [(o.ax + o.bx) / 2, (o.ay + o.by) / 2, o.w], [o.bx, o.by, o.w]];
+        for (const [x, y, r] of pts) {
+          let fx = 0, fy = 0, nn = 0;
+          for (const d of DIRS) { const px = x + d[0] * (r + 12), py = y + d[1] * (r + 12); if (wet(px, py, 0.04) && !terr.blockedAt(px, py)) { terr.flowAt(px, py, FLOW2); fx += FLOW2[0]; fy += FLOW2[1]; nn++; } }
+          if (!nn) continue;
+          fx /= nn; fy /= nn;
+          const sp = Math.hypot(fx, fy);
+          if (sp < 8 || rng() > sp / 60) continue;
+          const ux = fx / sp, uy = fy / sp, side = (rng() - 0.5) * r * 1.2;
+          const ex = x - ux * (r + 3) - uy * side, ey = y - uy * (r + 3) + ux * side;
+          if (wet(ex, ey, 0.03)) addRipple(ex, ey, clamp(0.12 + sp / 160, 0.12, 0.42), 30);
+        }
+      }
     }
 
     // ---------- plants ----------
@@ -503,6 +575,9 @@
         if (t - fd.t0 > 50) { eco.waste(0.0008, fd.x, fd.y); st.food.splice(i, 1); } // uneaten food rots
         else if (!wet(fd.x, fd.y, 0.02)) st.food.splice(i, 1);
       }
+      obstT += dt; emitT += dt;
+      if (obstT > 1) { obstT = 0; syncObstacles(); }
+      if (emitT > 0.25) { emitT = 0; emitWakes(); }
       siltAcc += eco.takeSiltDirty();
       if (siltAcc > 0.4 || (siltAcc > 0 && t - siltT > 4)) { siltPending = true; siltAcc = 0; siltT = t; changed(); }
       while (st.ripples.length && t - st.ripples[0].t0 > 5) st.ripples.shift();
@@ -524,7 +599,7 @@
       const food = new Float32Array(st.food.length * 3);
       st.food.forEach((fd, i) => { food[i * 3] = fd.x; food[i * 3 + 1] = fd.y; food[i * 3 + 2] = st.time - fd.t0; });
       const rip = new Float32Array(st.ripples.length * 4);
-      st.ripples.forEach((r, i) => { rip[i * 4] = r.x; rip[i * 4 + 1] = r.y; rip[i * 4 + 2] = r.t0; rip[i * 4 + 3] = r.amp + Math.floor(r.speed) * 4; });
+      st.ripples.forEach((r, i) => { rip[i * 4] = r.x; rip[i * 4 + 1] = r.y; rip[i * 4 + 2] = r.t0; rip[i * 4 + 3] = (r.splash ? r.amp + 2 : r.amp) + Math.floor(r.speed) * 4; });
       if (statusT !== Math.floor(st.time) || !statusCache) { // per-animal status for the inspector, refreshed once a second
         statusT = Math.floor(st.time);
         statusCache = st.fish.map((f) => [f.id, f.dead ? -1 : +(f.health == null ? 1 : f.health).toFixed(3), +f.hunger.toFixed(3), f.dead ? 'dead' : f.why || ''])

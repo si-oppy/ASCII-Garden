@@ -30,6 +30,8 @@
     T.fx = T.fx || new Float32Array(n); T.fy = T.fy || new Float32Array(n);
     T.streams = T.streams || []; T.version = T.version || 1;
     T.silt = T.silt || new Float32Array(n);   // sludge on the bottom, 0..1
+    T.obst = T.obst || new Uint8Array(n);     // objects standing in the water (stones, logs...) that block the current
+    T.blockedAt = (x, y) => { const i = T.tileIdx(x, y); return i >= 0 && (T.obst[i] === 1 || T.rock[i] === 1); };
     if (T.level == null) T.level = 1;         // water level (1 = full); a low level pulls the shoreline in
     T.levelDrop = () => (1 - T.level) * 0.55;
     T.inUnion = (x, y) => { for (const r of rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true; return false; };
@@ -106,6 +108,24 @@
       T.recomputeFlow(); T.version++;
     };
 
+    // obstacles: circles {x,y,r} and capsules {ax,ay,bx,by,w}; rasterised into T.obst and the flow rerouted around them
+    T.setObstacles = (list) => {
+      T.obst.fill(0);
+      for (const o of list) {
+        const x0 = o.r != null ? o.x - o.r : Math.min(o.ax, o.bx) - o.w, x1 = o.r != null ? o.x + o.r : Math.max(o.ax, o.bx) + o.w;
+        const y0 = o.r != null ? o.y - o.r : Math.min(o.ay, o.by) - o.w, y1 = o.r != null ? o.y + o.r : Math.max(o.ay, o.by) + o.w;
+        for (let j = Math.max(0, Math.floor((y0 - T.y0) / TILE)); j <= Math.min(T.rows - 1, Math.floor((y1 - T.y0) / TILE)); j++)
+          for (let i = Math.max(0, Math.floor((x0 - T.x0) / TILE)); i <= Math.min(T.cols - 1, Math.floor((x1 - T.x0) / TILE)); i++) {
+            const cx = T.x0 + (i + 0.5) * TILE, cy = T.y0 + (j + 0.5) * TILE;
+            let inside;
+            if (o.r != null) inside = Math.hypot(cx - o.x, cy - o.y) < o.r;
+            else { const ex = o.bx - o.ax, ey = o.by - o.ay, l2 = ex * ex + ey * ey || 1, t = clamp(((cx - o.ax) * ex + (cy - o.ay) * ey) / l2, 0, 1); inside = Math.hypot(cx - o.ax - ex * t, cy - o.ay - ey * t) < o.w; }
+            if (inside) T.obst[j * T.cols + i] = 1;
+          }
+      }
+      flowDirty = true; T.version++;
+    };
+
     // brush painting; r in px, falloff toward the edge
     T.paint = (op, x, y, r) => {
       const i0 = Math.max(0, Math.floor((x - r - T.x0) / TILE)), i1 = Math.min(T.cols - 1, Math.floor((x + r - T.x0) / TILE));
@@ -160,7 +180,7 @@
       const C = T.cols, R = T.rows, fx = T.fx, fy = T.fy;
       const wet = new Uint8Array(n), sx = new Float32Array(n), sy = new Float32Array(n), src = new Float32Array(n);
       const ld = T.levelDrop();
-      for (let k = 0; k < n; k++) wet[k] = T.depth[k] - ld > 0.04 && !T.rock[k] ? 1 : 0;
+      for (let k = 0; k < n; k++) wet[k] = T.depth[k] - ld > 0.04 && !T.rock[k] && !T.obst[k] ? 1 : 0;
       for (const s of T.streams) forSegments(s.pts, s.w, (k, q, dx, dy) => {
         const f = Math.pow(1 - q, 0.6);
         sx[k] += dx * f * STREAM_SPEED; sy[k] += dy * f * STREAM_SPEED; src[k] = Math.max(src[k], f);
@@ -222,7 +242,7 @@
     T.forRender = () => {
       const d = new Uint8Array(n), qx = new Int8Array(n), qy = new Int8Array(n);
       for (let k = 0; k < n; k++) { d[k] = Math.round(T.depth[k] * 255); qx[k] = clamp(Math.round(T.fx[k]), -127, 127); qy[k] = clamp(Math.round(T.fy[k]), -127, 127); }
-      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), fx: qx, fy: qy, streams: T.streams, level: T.level, silt: T.siltBytes() };
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), obst: new Uint8Array(T.obst), fx: qx, fy: qy, streams: T.streams, level: T.level, silt: T.siltBytes() };
     };
     return T;
   }
@@ -231,7 +251,7 @@
     const n = o.cols * o.rows, depth = new Float32Array(n), fx = new Float32Array(n), fy = new Float32Array(n);
     for (let k = 0; k < n; k++) { depth[k] = o.depth[k] / 255; fx[k] = o.fx[k]; fy[k] = o.fy[k]; }
     const silt = new Float32Array(n); if (o.silt) for (let k = 0; k < n; k++) silt[k] = o.silt[k] / 255;
-    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), fx, fy, streams: o.streams, version: o.version, silt, level: o.level == null ? 1 : o.level });
+    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), obst: o.obst ? Uint8Array.from(o.obst) : undefined, fx, fy, streams: o.streams, version: o.version, silt, level: o.level == null ? 1 : o.level });
     return T;
   }
 

@@ -67,6 +67,10 @@ watch the water tests. Turtles bask on driftwood.
   fish face into the current and food, bugs and ripples drift with it
 - **ASCII water:** depth colours, current streaks, whitewater behind rocks, light patterns on the shallow bottom,
   lapping at the shore, and wobble on everything below the surface
+- **A reactive surface:** stones, boulders, logs, fallen trees and reed clumps block and bend the current, throwing
+  bow waves and foamy wakes; fish leap (trout and orfe snatch low-flying dragonflies), sip at the surface and splash
+  back down; frogs plunge in, turtles splash off logs and surface for air, falling branches and leaves hit the water,
+  and whirligigs and water striders dimple it
 - **18 fish:** seven koi varieties, goldfish, comet, shubunkin, golden orfe, rosy red minnows, golden shiners and
   pumpkinseed sunfish, plus stream fish (blacknose dace, creek chub, brown and rainbow trout) that seek out the current
 - **13 plants:** lilies, lotus, duckweed, cattails, reeds, papyrus, iris, eelgrass, hornwort and more

@@ -280,7 +280,7 @@
           let w = sp > 18 ? clamp((sp - 18) / 50, 0, 1) * clamp(1 - toLand[i] / (ch * 2.2), 0, 1) : 0;
           if (sp > 15 && T) {
             const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch, ux = this.FX[i] / sp, uy = this.FY[i] / sp;
-            for (const back of [14, 28]) if (T.rockAt(x - ux * back, y - uy * back)) w = Math.max(w, clamp((sp - 10) / 45, 0, 1) * (back === 14 ? 0.9 : 0.6));
+            for (const back of [8, 16, 26, 38, 52]) if (T.blockedAt(x - ux * back, y - uy * back)) { w = Math.max(w, clamp((sp - 10) / 45, 0, 1) * (1 - back / 70)); break; } // wake fades downstream
           }
           this.WHITE[i] = w;
         }
@@ -481,6 +481,7 @@
       this.drawCritters(crit, 'above');
       if (this.settings.fireflies && this.themeName !== 'day') this.drawFireflies(t);
       if (this.ghost) { this.ghostMode = true; this.drawPlant({ ...this.ghost, seed: 4242, rot: 0.6, flower: true }, t); this.ghostMode = false; }
+      this.drawSplashes();
       this.drawBrush();
       this.labels(geo);
       this.critLabels(crit);
@@ -489,10 +490,13 @@
 
     ripples(rip, t) {
       this.RIP.fill(0);
+      this.splashes = [];
       const cw = this.cw, ch = this.ch;
       for (let k = 0; k < rip.length; k += 4) {
         const age = t - rip[k + 2]; if (age < 0) continue;
-        const speed = Math.floor(rip[k + 3] / 4), amp0 = rip[k + 3] - speed * 4;
+        const speed = Math.floor(rip[k + 3] / 4);
+        let amp0 = rip[k + 3] - speed * 4;
+        const splash = amp0 >= 2; if (splash) { amp0 -= 2; this.splashes.push([rip[k], rip[k + 1], age, amp0]); }
         const rings = [[1, 1], [0.62, 0.55], [0.3, 0.3]];
         for (const [f, s] of rings) {
           const R = age * speed * f, width = 7 + age * 5, amp = amp0 * s * Math.exp(-age * 1.1) * clamp(R / 8, 0, 1);
@@ -563,7 +567,7 @@
           }
           if (rp > 0) { const k = Math.min(1, rp) * 0.22; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
           const white = this.WHITE[i];
-          if (white > 0.25) { const k = white * 0.18; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
+          if (white > 0.15) { const k = white * 0.2 * clamp(0.5 + N.noise3(px * 0.09 - fx * t * 0.03, py * 0.09 - fy * t * 0.03, t * 0.8) * 1.4, 0, 1); br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
           WB[i * 3] = br; WB[i * 3 + 1] = bgg; WB[i * 3 + 2] = bb;
           this.BG[i] = pack(br, bgg, bb);
           if (rp > 0.16) { // ripple rings
@@ -611,7 +615,7 @@
     // ---------------------------------------------------------------- fish
     fishGeom(f) {
       const m = f.m, spec = S.fishById[m.species] || S.fish[0], size = f.size || m.size;
-      const Q = new Float32Array(SPINE * 2), P = f.pts;
+      const Q = new Float32Array(SPINE * 2), P = f.pts, lift = f.depth < 0 ? -f.depth * (18 + size * 0.15) : 0; // leaping out of the water
       const nx = new Float32Array(SPINE), ny = new Float32Array(SPINE);
       for (let i = 0; i < SPINE; i++) {
         const a = Math.max(0, i - 1), b = Math.min(SPINE - 1, i + 1);
@@ -620,7 +624,7 @@
         nx[i] = -ty; ny[i] = tx;
         const s = i / (SPINE - 1);
         const lat = Math.sin(f.phase - s * 5.4) * size * 0.05 * f.amp * (0.12 + s * s * 1.15);
-        Q[i * 2] = P[i * 2] + nx[i] * lat; Q[i * 2 + 1] = P[i * 2 + 1] + ny[i] * lat;
+        Q[i * 2] = P[i * 2] + nx[i] * lat; Q[i * 2 + 1] = P[i * 2 + 1] + ny[i] * lat - lift;
       }
       const wmax = size * spec.width, reach = Math.max(wmax, size * spec.tail) + size * 0.2;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -643,7 +647,7 @@
       addFin(0.22, size * 0.17, 0.95, 1);
       if (size > 100) addFin(0.5, size * 0.08, 0.7, 0.4);
       return { id: f.id, m, spec, size, Q, nx, ny, fins, depth: f.depth, wmax,
-        x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach, hs: 0, hside: 0, hk: 0, health: f.health == null ? 1 : f.health };
+        x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach, hs: 0, hside: 0, hk: 0, health: f.health == null ? 1 : f.health, lift };
     }
 
     bodyW(spec, size, s) {
@@ -704,9 +708,9 @@
 
     fishShadow(g) {
       const off = 5 + (1 - g.depth) * 14, k = 0.74 + g.depth * 0.16;
-      const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8), B = this.pixel ? 2 : 1;
+      const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8 + (g.lift || 0)), B = this.pixel ? 2 : 1;
       for (let by = r0; by <= r1; by += B) for (let bx = c0; bx <= c1; bx += B) {
-        if (this.sample(g, (bx + B * 0.5) * this.cw - off, (by + B * 0.5) * this.ch - off * 0.8) !== 2) continue;
+        if (this.sample(g, (bx + B * 0.5) * this.cw - off, (by + B * 0.5) * this.ch - off * 0.8 - (g.lift || 0)) !== 2) continue;
         for (let gy = by; gy < by + B; gy++) for (let gx = bx; gx < bx + B; gx++) {
         const i = this.idx(gx, gy); if (i < 0 || this.Z[i] !== 0) continue;
         const W = this.WB;
@@ -723,7 +727,8 @@
       const [c0, c1, r0, r1] = this.cellRange(g, 0, 0);
       const turb = this.eco ? this.eco.r.turb / 100 : 0;
       const dead = g.health < 0, decay = dead ? -1 - g.health : 0, pale = dead ? 0.55 + decay * 0.35 : Math.max(0, 1 - g.health) * 0.35;
-      const fade = Math.min(0.92, 0.04 + g.depth * 0.38 + turb * g.depth * 0.6 + (dead ? decay * 0.45 : 0)), finA = spec.finAlpha * (1 - g.depth * 0.55) * (dead ? 0.6 : 1);
+      const air = g.lift > 0, zf = air ? 8 : 2;
+      const fade = air ? 0 : Math.min(0.92, 0.04 + g.depth * 0.38 + turb * g.depth * 0.6 + (dead ? decay * 0.45 : 0)), finA = spec.finAlpha * (1 - g.depth * 0.55) * (dead ? 0.6 : 1);
       const sel = g.id === this.selectedId || g.id === this.hoverId;
       const margin = Math.hypot(cw, ch) * 0.5;
       const gillPx = Math.max(cw * 0.45, g.size * 0.012);
@@ -760,23 +765,23 @@
           const s = centre ? cs : g.hs, sd = centre ? csd : 0.8;
           g.hk = centre ? ck : g.hk;
           const ca = shadeCol(centre ? spec.pattern(s, sd, seed) : firstCol, sd, wb);
-          if (bm !== FULL) { this.put(i, this.GLYPH[bm], ca, null, 2); continue; }
+          if (bm !== FULL) { this.put(i, this.GLYPH[bm], ca, null, zf); continue; }
           const as = Math.abs(sd), k0 = g.hk;
           const spineAng = Math.atan2(g.Q[k0 * 2 + 3] - g.Q[k0 * 2 + 1], g.Q[k0 * 2 + 2] - g.Q[k0 * 2]);
           let chr, col = ca;
           const gillS = 0.16 + 0.07 * as * as;
           if (Math.abs(s - gillS) * g.size < gillPx && as < 0.9) { chr = dirChar(spineAng + Math.PI / 2); col = mul(ca, 0.72); }
           else if (s > 0.3 && s < 0.64 && as * g.wmax < ch * 0.32 && g.wmax > ch * 0.55) { chr = dirChar(spineAng); col = mul(ca, 0.8); }
-          else if (s < gillS) { this.put(i, as > 0.75 ? 58 : 32, col, mix(wb, ca, 0.85), 2); continue; } // smooth head
+          else if (s < gillS) { this.put(i, as > 0.75 ? 58 : 32, col, mix(wb, ca, 0.85), zf); continue; } // smooth head
           else chr = FISH_FILL[as < 0.38 ? 0 : as < 0.7 ? 1 : as < 0.88 ? 2 : 3];
-          this.put(i, chr, col, bgOf(ca, wb), 2);
+          this.put(i, chr, col, bgOf(ca, wb), zf);
           continue;
         }
-        if (this.Z[i] > 2) continue;
+        if (this.Z[i] > zf) continue;
         this.sample(g, x, y);
         const col = mix(wb, this.lit(spec.fin), finA);
         const n = popcount(fm);
-        this.put(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null, 2);
+        this.put(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null, zf);
       }
       }
       // eyes, with a highlight on large fish
@@ -785,7 +790,7 @@
       for (const sd of [-1, 1]) {
         const ex = g.Q[ei * 2] + g.nx[ei] * ew * sd, ey = g.Q[ei * 2 + 1] + g.ny[ei] * ew * sd;
         const i = this.idx(Math.floor(ex / cw), Math.floor(ey / ch));
-        if (i >= 0 && this.Z[i] === 2 && this.sample(g, ex, ey) === 2) this.put(i, dead ? C('x') : g.size > 160 ? C('@') : 111, mix(dead ? [90, 80, 70] : dark, this.wb(i), fade), null, 2);
+        if (i >= 0 && this.Z[i] === zf && this.sample(g, ex, ey) === 2) this.put(i, dead ? C('x') : g.size > 160 ? C('@') : 111, mix(dead ? [90, 80, 70] : dark, this.wb(i), fade), null, zf);
       }
       // koi barbels
       if (spec.id !== 'goldfish' && spec.id !== 'comet' && spec.id !== 'shubunkin' && spec.id !== 'orfe' && g.size > 120) {
@@ -793,7 +798,7 @@
         for (const sd of [-1, 1]) {
           const a = ha + sd * 0.55, L = g.size * 0.05;
           const bx = hx + Math.cos(a) * L, by = hy + Math.sin(a) * L, i = this.idx(Math.floor(bx / cw), Math.floor(by / ch));
-          if (i >= 0 && this.Z[i] < 2) this.put(i, dirChar(a), mix(this.lit(spec.pattern(0.02, 0, seed)), this.wb(i), 0.35 + fade), null, 2);
+          if (i >= 0 && this.Z[i] < zf) this.put(i, dirChar(a), mix(this.lit(spec.pattern(0.02, 0, seed)), this.wb(i), 0.35 + fade), null, zf);
         }
       }
     }
@@ -994,6 +999,23 @@
         if (b < 0.08) continue;
         const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch)); if (i < 0) continue;
         this.put(i, b > 0.55 ? 42 : 46, mix(this.wb(i), [250, 250, 160], 0.3 + b * 0.7), null, 8);
+      }
+    }
+
+    // spray thrown up by splashes: droplets flying out on little arcs
+    drawSplashes() {
+      const foam = this.theme.foam;
+      for (const [x, y, age, amp] of this.splashes || []) {
+        if (age > 0.75) continue;
+        const n = Math.round(8 + amp * 10), u = age / 0.75;
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2 + N.hash2(Math.floor(x), k, 7) * 0.8, sp = (20 + N.hash2(k, Math.floor(y), 9) * 40) * (0.6 + amp);
+          const r = sp * age, up = Math.sin(Math.PI * u) * (10 + amp * 18) * (0.6 + N.hash2(k, 3, Math.floor(x)) * 0.6);
+          const i = this.idx(Math.floor((x + Math.cos(a) * r) / this.cw), Math.floor((y + Math.sin(a) * r * 0.7 - up) / this.ch));
+          if (i < 0) continue;
+          this.put(i, u < 0.4 ? 39 : 46, mix(this.wb(i), foam, 1 - u * 0.6), null, 9);
+        }
+        if (age < 0.25) { const i = this.idx(Math.floor(x / this.cw), Math.floor((y - age * 40) / this.ch)); if (i >= 0) this.put(i, 42, foam, null, 9); }
       }
     }
 
