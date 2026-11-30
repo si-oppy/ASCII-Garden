@@ -38,7 +38,7 @@
     };
     const rand = (a, b) => a + (b - a) * rng();
     st.terrain = TR.create(st.rects);
-    let terr = st.terrain, terrSent = 0, terrSentT = -1, flowT = 0;
+    let terr = st.terrain, terrSent = 0, terrSentT = -1, flowT = 0, waterFlowT = -1;
     const FLOW = [0, 0], FLOW2 = [0, 0];
 
     function inUnion(x, y) {
@@ -717,10 +717,12 @@
       obstT += dt; emitT += dt;
       if (obstT > 1) { obstT = 0; syncObstacles(); }
       if (emitT > 0.25) { emitT = 0; emitWakes(); }
+      terr.stepWater(dt);
       siltAcc += eco.takeSiltDirty();
       if (siltAcc > 0.4 || (siltAcc > 0 && t - siltT > 4)) { siltPending = true; siltAcc = 0; siltT = t; changed(); }
       while (st.ripples.length && t - st.ripples[0].t0 > 5) st.ripples.shift();
       // terrain edits: recompute the flow and publish at most ~8 times a second
+      if (terr.waterFlowDirty && !terr.flowDirty && Math.abs(t - waterFlowT) > 0.7) { waterFlowT = t; terr.recomputeFlow(); terr.version++; }
       if (terr.version !== terrSent && t - terrSentT > 0.12) {
         if (terr.flowDirty) terr.recomputeFlow();
         terrSent = terr.version; terrSentT = t; changed();

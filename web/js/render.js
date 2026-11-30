@@ -190,16 +190,17 @@
         }
         return o;
       })())) : null;
-      const land = new Uint8Array(n), rockv = new Float32Array(n);
+      const land = new Uint8Array(n), rockv = new Float32Array(n), dryBed = new Float32Array(n);
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const i = r * cols + c, gx = this.gx0 + c, gy = this.gy0 + r, x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
         const inU = this.inUnion(x, y);
-        const d = !inU ? 0 : T ? T.sample(T.depth, x, y) : 0.6;
+        const d = !inU ? 0 : T ? T.sample(T.water, x, y) : 0.6;
         const U = x / 7.2, V = y / 14.4;
         const rk = T && inU ? T.sampleSmooth(rockF, x, y) + N.noise3(U * 0.45, V * 0.9, 5.5) * 0.22 + N.noise3(U * 0.15, V * 0.3, 1.5) * 0.15 : 0;
         rockv[i] = rk;
         this.DEPTH[i] = d;
         land[i] = !inU || d < 0.05 + N.noise3(U * 0.5, V, 2.1) * 0.03 || rk > 0.5 ? 1 : 0;
+        if (land[i] && inU && T && rk <= 0.5) { const bd = T.sample(T.depth, x, y); if (bd > 0.07) dryBed[i] = bd; } // dug but not (yet) flooded
         if (T) { this.FX[i] = T.sample(T.fx, x, y); this.FY[i] = T.sample(T.fy, x, y); } else this.FX[i] = this.FY[i] = 0;
       }
       // chamfer distance transforms (px): water->land and land->water
@@ -243,6 +244,12 @@
             if (!rim && slope > 0.15 && hgt > 0.3 && h > 0.6) { chr = h > 0.85 ? '*' : '"'; fg = this.lit([100, 146, 66]); } // moss
             if (rim) fg = slope > 0 ? mul(fg, 1.25) : mul(fg, 0.75);
             this.BCH[i] = typeof chr === 'number' ? chr : C(chr); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+          } else if (dryBed[i]) { // an empty dug bed: damp mud, darker where deeper and near the water's edge
+            bank = 1;
+            const damp = clamp(1 - toWater[i] / 60, 0, 1), deep = clamp(dryBed[i] / 0.6, 0, 1);
+            bg = mul(mix(th.sand, [70, 54, 36], 0.55 + 0.3 * damp), (0.95 - 0.35 * deep - 0.15 * damp) * (0.88 + 0.24 * h));
+            if (this.pixel) { this.BCH[i] = 32; this.BFG[i] = 0; }
+            else { const fg = mul(bg, 1.35); this.BCH[i] = C(h < 0.2 ? '.' : h < 0.28 ? ',' : h < 0.31 ? '~' : ' '); this.BFG[i] = pack(fg[0], fg[1], fg[2]); }
           } else if (this.pixel && toWater[i] < 24) { // pixel art: sand with rounded, lit pebbles
             bank = 1;
             const pn = N.noise3(wx * 0.13, wy * 0.13, 4.2), hl = pn - N.noise3((wx - 2.5) * 0.13, (wy - 2.5) * 0.13, 4.2);
@@ -289,7 +296,7 @@
         this.BANK[i] = bank;
         this.SBG[i * 3] = bg[0]; this.SBG[i * 3 + 1] = bg[1]; this.SBG[i * 3 + 2] = bg[2];
       }
-      if (this.pixel) this.liftTerrain(land, rockv, inRock);
+      if (this.pixel) this.liftTerrain(land.map((v, i) => (dryBed[i] ? 0 : v)), rockv, inRock);
       this.PREV.fill(-1);
     }
 

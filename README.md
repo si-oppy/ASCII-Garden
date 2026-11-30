@@ -67,6 +67,10 @@ watch the water tests. Turtles bask on driftwood.
   medium, large or full-screen pond
 - **Flowing water:** streams push currents through the pond that follow the banks and swirl around rocks;
   fish face into the current and food, bugs and ripples drift with it
+- **Real water:** freshly dug ground starts as a dry, muddy bed and fills from the connected water, spreading
+  outward. Current only runs where water has a way through: a channel that rejoins the stream carries flow, a dead
+  end stays calm, and filling across a stream dams it, so the water above backs up and goes still while the stretch
+  below drains down to its deepest pools
 - **ASCII water:** depth colours, current streaks, whitewater behind rocks, light patterns on the shallow bottom,
   lapping at the shore, and wobble on everything below the surface
 - **A reactive surface:** stones, boulders, logs, fallen trees and reed clumps block and bend the current, throwing

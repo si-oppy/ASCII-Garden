@@ -34,6 +34,9 @@
     T.blockedAt = (x, y) => { const i = T.tileIdx(x, y); return i >= 0 && (T.obst[i] === 1 || T.rock[i] === 1); };
     if (T.level == null) T.level = 1;         // water level (1 = full); a low level pulls the shoreline in
     T.levelDrop = () => (1 - T.level) * 0.55;
+    // water actually standing in each tile (same units as depth). Freshly dug ground starts dry and fills from
+    // connected water; a cut-off channel can back up or drain.
+    if (!T.water) { const ld = T.levelDrop(); T.water = Float32Array.from(T.depth, (d) => Math.max(0, d - ld)); }
     T.inUnion = (x, y) => { for (const r of rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true; return false; };
     // bilinear sample of a tile array at world coords
     T.sample = (arr, x, y) => {
@@ -53,9 +56,9 @@
       return (arr[j0 * c + i0] * (1 - a) + arr[j0 * c + i1] * a) * (1 - b) + (arr[j1 * c + i0] * (1 - a) + arr[j1 * c + i1] * a) * b;
     };
     T.tileIdx = (x, y) => { const i = Math.floor((x - T.x0) / TILE), j = Math.floor((y - T.y0) / TILE); return i < 0 || j < 0 || i >= T.cols || j >= T.rows ? -1 : j * T.cols + i; };
-    T.depthAt = (x, y) => (T.inUnion(x, y) ? Math.max(0, T.sample(T.depth, x, y) - T.levelDrop()) : 0);
+    T.depthAt = (x, y) => (T.inUnion(x, y) ? T.sample(T.water, x, y) : 0);
     T.rockAt = (x, y) => { const i = T.tileIdx(x, y); return i >= 0 && T.rock[i] === 1; };
-    T.wet = (x, y, minD) => T.inUnion(x, y) && !T.rockAt(x, y) && T.sample(T.depth, x, y) - T.levelDrop() > (minD || 0.04);
+    T.wet = (x, y, minD) => T.inUnion(x, y) && !T.rockAt(x, y) && T.sample(T.water, x, y) > (minD || 0.04);
     T.flowAt = (x, y, out) => { out[0] = T.sample(T.fx, x, y); out[1] = T.sample(T.fy, x, y); return out; };
     return T;
   }
@@ -63,7 +66,7 @@
   function create(rects) {
     const T = base(rects);
     const n = T.cols * T.rows;
-    let flowDirty = false;
+    let flowDirty = false, waterFlowDirty = false;
 
     T.generate = (preset, seed) => {
       const bank = PRESETS[preset] != null ? PRESETS[preset] : PRESETS.large, sd = seed || 1;
@@ -105,7 +108,7 @@
         }
         T.addStream(pts, 34);
       }
-      T.recomputeFlow(); T.version++;
+      T.fillWater(); T.recomputeFlow(); T.version++;
     };
 
     // obstacles: circles {x,y,r} and capsules {ax,ay,bx,by,w}; rasterised into T.obst and the flow rerouted around them
@@ -156,7 +159,7 @@
         if (!creek && bw < wmax * 0.7 && q < 0.85 && rng() < 0.12) T.rock[k] = 1; // riffles: stones in the fast, narrow runs
       }
       for (let s = 0; s + 7 < path.length; s += 6) T.addStream(path.slice(s, s + 8), widths[s / 2] * 0.8);
-      T.recomputeFlow(); T.version++;
+      T.fillWater(); T.recomputeFlow(); T.version++;
     };
 
     // brush painting; r in px, falloff toward the edge
@@ -179,6 +182,7 @@
           T.depth[k] = dep + (s / c - dep) * 0.3 * f;
         }
       }
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * T.cols + i; if (T.depth[k] < 0.02 || T.rock[k]) T.water[k] = 0; else if (T.water[k] > T.depth[k] + 0.1) T.water[k] = T.depth[k] + 0.1; }
       flowDirty = true; T.version++;
     };
 
@@ -208,17 +212,152 @@
       if (T.streams.length !== before) { flowDirty = true; T.version++; }
     };
 
-    // Flow: stream sources diffused through the water, deflected along banks and around rocks.
+    // ---- standing water ----
+    const full = (k, ld) => (T.depth[k] < 0.02 || T.rock[k] ? 0 : Math.max(0, T.depth[k] - ld));
+    T.fillWater = () => { const ld = T.levelDrop(); for (let k = 0; k < n; k++) T.water[k] = full(k, ld); };
+    let comp = new Int32Array(n).fill(-1), compInfo = [], inlet = new Uint8Array(n), outlet = new Uint8Array(n), wAcc = 0, wPub = 0;
+    const dW = new Float32Array(n), wetPrev = new Uint8Array(n), wSent = new Float32Array(n);
+    // Steps the water at 10 Hz: neighbours level out (so new ground fills from the edge of connected water),
+    // stream inlets feed, a body with a stream running out of it but none in drains, a fed body with no way out
+    // backs up, and big still bodies are kept topped up (rain and groundwater); small isolated pits seep slowly.
+    T.stepWater = (dt) => {
+      wAcc += dt; wPub += dt;
+      if (wAcc < 0.1) return;
+      const h = Math.min(wAcc, 0.5); wAcc = 0;
+      const C = T.cols, R = T.rows, W = T.water, D = T.depth, ld = T.levelDrop();
+      dW.fill(0);
+      const pass = (k) => D[k] >= 0.02 && !T.rock[k];
+      for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+        const k = j * C + i; if (!pass(k)) continue;
+        const sk = W[k] - D[k];
+        for (let e = 0; e < 2; e++) {
+          const q = e === 0 ? (i < C - 1 ? k + 1 : -1) : (j < R - 1 ? k + C : -1);
+          if (q < 0 || !pass(q)) continue;
+          const dh = sk - (W[q] - D[q]);
+          if (dh > 0) { const m = Math.min(dh * 0.22, W[k] * 0.24); dW[k] -= m; dW[q] += m; }
+          else if (dh < 0) { const m = Math.min(-dh * 0.22, W[q] * 0.24); dW[q] -= m; dW[k] += m; }
+        }
+      }
+      let crossed = false, big = 0;
+      for (let k = 0; k < n; k++) {
+        if (!pass(k)) { if (W[k]) { W[k] = 0; if (wetPrev[k]) { wetPrev[k] = 0; crossed = true; } } continue; }
+        let w = W[k] + dW[k];
+        const F = full(k, ld), c = comp[k], ci = c >= 0 ? compInfo[c] : null;
+        if (inlet[k]) w = Math.max(w, F + (ci && !ci.out ? 0.05 : 0.02));
+        if (ci && w > 0.04) {
+          let tgt = F, rate;
+          const drain = ci.out && !ci.in && ci.stream;
+          if (ci.in && !ci.out) { tgt = F + 0.05; rate = 0.15; }   // dammed: backs up
+          else if (drain) { tgt = F - 0.3; rate = 0.012; }          // cut off from its source: drains
+          else if (ci.size > 150) rate = 0.4;                       // a big body stays full
+          else rate = 0.02;
+          if (outlet[k] && ci.in) tgt = Math.min(tgt, F);
+          const r = Math.min(1, rate * h * 3);
+          w += (tgt - w) * (w > tgt && !drain ? r * 0.5 : r);
+        } else if (w < F) w = Math.min(F, w + 0.003 * h);          // dry ground slowly seeps
+        w = clamp(w, 0, D[k] + 0.1);
+        W[k] = w;
+        const wet = w > 0.04 ? 1 : 0;
+        if (wet !== wetPrev[k]) { wetPrev[k] = wet; crossed = true; }
+        const ch = Math.abs(w - wSent[k]); if (ch > big) big = ch;
+      }
+      if (crossed) waterFlowDirty = true;
+      if ((crossed || big > 0.03) && wPub > 0.4) { wPub = 0; wSent.set(W); T.version++; }
+    };
+
+    // Flow: water moves from where streams come in to where they go out, through whatever channels connect them
+    // (a potential-flow solve), plus the stream jets themselves, diffused through the water and kept off the banks.
+    // A body cut off from either end goes still.
+    let phi = null;
     T.recomputeFlow = () => {
-      const C = T.cols, R = T.rows, fx = T.fx, fy = T.fy;
+      const C = T.cols, R = T.rows, fx = T.fx, fy = T.fy, W = T.water;
       const wet = new Uint8Array(n), sx = new Float32Array(n), sy = new Float32Array(n), src = new Float32Array(n);
-      const ld = T.levelDrop();
-      for (let k = 0; k < n; k++) wet[k] = T.depth[k] - ld > 0.04 && !T.rock[k] && !T.obst[k] ? 1 : 0;
+      for (let k = 0; k < n; k++) { wet[k] = W[k] > 0.04 && !T.rock[k] && !T.obst[k] ? 1 : 0; wetPrev[k] = W[k] > 0.04 ? 1 : 0; }
+      // connected bodies of water (objects standing in the water don't split them)
+      comp = new Int32Array(n).fill(-1); compInfo = [];
+      const stack = [];
+      for (let k0 = 0; k0 < n; k0++) {
+        if (comp[k0] >= 0 || W[k0] <= 0.04 || T.rock[k0]) continue;
+        const id = compInfo.length, info = { size: 0, in: false, out: false, stream: false, pathN: 0, pathV: 0 };
+        compInfo.push(info); comp[k0] = id; stack.push(k0);
+        while (stack.length) {
+          const k = stack.pop(), i = k % C; info.size++;
+          for (let e = 0; e < 4; e++) {
+            const q = e === 0 ? (i > 0 ? k - 1 : -1) : e === 1 ? (i < C - 1 ? k + 1 : -1) : e === 2 ? k - C : k + C;
+            if (q < 0 || q >= n || comp[q] >= 0 || W[q] <= 0.04 || T.rock[q]) continue;
+            comp[q] = id; stack.push(q);
+          }
+        }
+      }
+      // inlets and outlets: stream ends that aren't joined to another stream
+      inlet = new Uint8Array(n); outlet = new Uint8Array(n);
+      const ends = [];
+      for (const s of T.streams) { const p = s.pts, L = p.length; ends.push({ s, x: p[0], y: p[1], start: true }, { s, x: p[L - 2], y: p[L - 1], start: false }); }
+      for (const e of ends) {
+        if (ends.some((o) => o !== e && o.start !== e.start && Math.hypot(o.x - e.x, o.y - e.y) < Math.max(24, e.s.w * 0.4))) continue;
+        const p = e.s.pts, L = p.length / 2, r = Math.max(TILE * 1.2, e.s.w * 0.45), mark = e.start ? inlet : outlet;
+        // walk in from the end until the stream meets water
+        let found = false;
+        for (let step = 0; step < L - 1 && !found; step++) {
+          const a = e.start ? step : L - 1 - step, b = e.start ? a + 1 : a - 1;
+          for (let t = 0; t <= 1.001 && !found; t += 0.25) {
+            const x = p[a * 2] + (p[b * 2] - p[a * 2]) * t, y = p[a * 2 + 1] + (p[b * 2 + 1] - p[a * 2 + 1]) * t;
+            const i0 = Math.max(0, Math.floor((x - r - T.x0) / TILE)), i1 = Math.min(C - 1, Math.floor((x + r - T.x0) / TILE));
+            const j0 = Math.max(0, Math.floor((y - r - T.y0) / TILE)), j1 = Math.min(R - 1, Math.floor((y + r - T.y0) / TILE));
+            for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+              const k = j * C + i;
+              if (comp[k] < 0 || Math.hypot(T.x0 + (i + 0.5) * TILE - x, T.y0 + (j + 0.5) * TILE - y) > r) continue;
+              mark[k] = 1; found = true;
+            }
+          }
+        }
+      }
+      for (let k = 0; k < n; k++) { if (inlet[k] && outlet[k]) outlet[k] = 0; if (comp[k] >= 0) { if (inlet[k]) compInfo[comp[k]].in = true; if (outlet[k]) compInfo[comp[k]].out = true; } }
+      // stream jets
       for (const s of T.streams) forSegments(s.pts, s.w, (k, q, dx, dy) => {
         const f = Math.pow(1 - q, 0.6);
         sx[k] += dx * f * STREAM_SPEED; sy[k] += dy * f * STREAM_SPEED; src[k] = Math.max(src[k], f);
+        if (comp[k] >= 0 && f > 0.3) compInfo[comp[k]].stream = true;
       });
-      for (let k = 0; k < n; k++) { const m = Math.hypot(sx[k], sy[k]); if (m > STREAM_SPEED * 1.15) { sx[k] *= STREAM_SPEED * 1.15 / m; sy[k] *= STREAM_SPEED * 1.15 / m; } }
+      const liveA = new Uint8Array(n); let any = false;
+      for (let k = 0; k < n; k++) if (comp[k] >= 0 && compInfo[comp[k]].in && compInfo[comp[k]].out) { liveA[k] = 1; any = true; }
+      for (let k = 0; k < n; k++) {
+        if (!liveA[k]) { sx[k] *= 0.03; sy[k] *= 0.03; src[k] *= 0.5; }
+        const m = Math.hypot(sx[k], sy[k]); if (m > STREAM_SPEED * 1.15) { sx[k] *= STREAM_SPEED * 1.15 / m; sy[k] *= STREAM_SPEED * 1.15 / m; }
+      }
+      // potential flow from inlets (1) to outlets (0) through each live body
+      if (any) {
+        if (!phi || phi.length !== n) phi = new Float32Array(n).fill(0.5);
+        for (let k = 0; k < n; k++) { if (inlet[k]) phi[k] = 1; else if (outlet[k]) phi[k] = 0; }
+        for (let it = 0; it < 160; it++) for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+          const k = j * C + i;
+          if (!liveA[k] || !wet[k] || inlet[k] || outlet[k]) continue;
+          let s = 0, c = 0;
+          if (i > 0 && wet[k - 1]) { s += phi[k - 1]; c++; }
+          if (i < C - 1 && wet[k + 1]) { s += phi[k + 1]; c++; }
+          if (j > 0 && wet[k - C]) { s += phi[k - C]; c++; }
+          if (j < R - 1 && wet[k + C]) { s += phi[k + C]; c++; }
+          if (c) phi[k] += (s / c - phi[k]) * 1.85;
+        }
+        const vx = new Float32Array(n), vy = new Float32Array(n);
+        for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+          const k = j * C + i; if (!wet[k] || !liveA[k]) continue;
+          const l = i > 0 && wet[k - 1] ? phi[k - 1] : phi[k], r = i < C - 1 && wet[k + 1] ? phi[k + 1] : phi[k];
+          const u = j > 0 && wet[k - C] ? phi[k - C] : phi[k], d = j < R - 1 && wet[k + C] ? phi[k + C] : phi[k];
+          vx[k] = (l - r) * 0.5; vy[k] = (u - d) * 0.5;
+          if (src[k] > 0.3) { const ci = compInfo[comp[k]]; ci.pathN++; ci.pathV += Math.hypot(vx[k], vy[k]); }
+        }
+        for (let k = 0; k < n; k++) {
+          if (!vx[k] && !vy[k]) continue;
+          const ci = compInfo[comp[k]], K = ci.pathN ? STREAM_SPEED * 0.8 / Math.max(1e-6, ci.pathV / ci.pathN) : 0;
+          let px = vx[k] * K, py = vy[k] * K; const m = Math.hypot(px, py);
+          if (m > STREAM_SPEED * 1.2) { px *= STREAM_SPEED * 1.2 / m; py *= STREAM_SPEED * 1.2 / m; }
+          const jet = src[k];
+          sx[k] += px * (1 - jet * 0.6); sy[k] += py * (1 - jet * 0.6);
+          src[k] = Math.max(jet, Math.min(0.85, m / STREAM_SPEED));
+          const mm = Math.hypot(sx[k], sy[k]); if (mm > STREAM_SPEED * 1.2) { sx[k] *= STREAM_SPEED * 1.2 / mm; sy[k] *= STREAM_SPEED * 1.2 / mm; }
+        }
+      }
       fx.set(sx); fy.set(sy);
       const tx = new Float32Array(n), ty = new Float32Array(n);
       for (let it = 0; it < 60; it++) {
@@ -239,9 +378,11 @@
         }
         fx.set(tx); fy.set(ty);
       }
-      flowDirty = false;
+      flowDirty = false; waterFlowDirty = false;
     };
+    T.flowInfo = () => compInfo.map((c) => ({ size: c.size, in: c.in, out: c.out, stream: c.stream }));
     Object.defineProperty(T, 'flowDirty', { get: () => flowDirty });
+    Object.defineProperty(T, 'waterFlowDirty', { get: () => waterFlowDirty }); // shoreline moved as water filled or drained
 
     T.serialize = () => {
       const d = new Uint8Array(n); for (let k = 0; k < n; k++) d[k] = Math.round(T.depth[k] * 255);
@@ -257,7 +398,7 @@
         if (o.sl) { const sl = b64dec(o.sl); if (sl.length === n) for (let k = 0; k < n; k++) T.silt[k] = sl[k] / 255; }
         T.level = typeof o.lv === 'number' ? clamp(o.lv, 0.3, 1) : 1;
         T.streams = Array.isArray(o.s) ? o.s.filter((s) => Array.isArray(s.pts) && s.pts.length >= 4).map((s) => ({ pts: s.pts.map(Number), w: clamp(+s.w || 30, 12, 280) })) : [];
-        T.recomputeFlow(); T.version++;
+        T.fillWater(); T.recomputeFlow(); T.version++;
         return true;
       } catch (e) { return false; }
     };
@@ -268,14 +409,15 @@
         if (q >= 0 && o.inUnion(x, y)) { T.depth[j * T.cols + i] = o.depth[q]; T.rock[j * T.cols + i] = o.rock[q]; T.silt[j * T.cols + i] = o.silt[q]; }
       }
       T.level = o.level;
-      T.streams = o.streams.slice(); T.recomputeFlow(); T.version++;
+      T.streams = o.streams.slice(); T.fillWater(); T.recomputeFlow(); T.version++;
     };
     T.siltBytes = () => { const b = new Uint8Array(n); for (let k = 0; k < n; k++) b[k] = Math.round(clamp(T.silt[k], 0, 1) * 255); return b; };
     // compact copy for renderers
     T.forRender = () => {
       const d = new Uint8Array(n), qx = new Int8Array(n), qy = new Int8Array(n);
       for (let k = 0; k < n; k++) { d[k] = Math.round(T.depth[k] * 255); qx[k] = clamp(Math.round(T.fx[k]), -127, 127); qy[k] = clamp(Math.round(T.fy[k]), -127, 127); }
-      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, rock: new Uint8Array(T.rock), obst: new Uint8Array(T.obst), fx: qx, fy: qy, streams: T.streams, level: T.level, silt: T.siltBytes() };
+      const wt = new Uint8Array(n); for (let k = 0; k < n; k++) wt[k] = Math.round(clamp(T.water[k], 0, 1) * 255);
+      return { x0: T.x0, y0: T.y0, cols: T.cols, rows: T.rows, version: T.version, depth: d, water: wt, rock: new Uint8Array(T.rock), obst: new Uint8Array(T.obst), fx: qx, fy: qy, streams: T.streams, level: T.level, silt: T.siltBytes() };
     };
     return T;
   }
@@ -284,7 +426,8 @@
     const n = o.cols * o.rows, depth = new Float32Array(n), fx = new Float32Array(n), fy = new Float32Array(n);
     for (let k = 0; k < n; k++) { depth[k] = o.depth[k] / 255; fx[k] = o.fx[k]; fy[k] = o.fy[k]; }
     const silt = new Float32Array(n); if (o.silt) for (let k = 0; k < n; k++) silt[k] = o.silt[k] / 255;
-    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, rock: Uint8Array.from(o.rock), obst: o.obst ? Uint8Array.from(o.obst) : undefined, fx, fy, streams: o.streams, version: o.version, silt, level: o.level == null ? 1 : o.level });
+    const water = o.water ? Float32Array.from(o.water, (v) => v / 255) : undefined;
+    const T = base(rects, { x0: o.x0, y0: o.y0, cols: o.cols, rows: o.rows, depth, water, rock: Uint8Array.from(o.rock), obst: o.obst ? Uint8Array.from(o.obst) : undefined, fx, fy, streams: o.streams, version: o.version, silt, level: o.level == null ? 1 : o.level });
     return T;
   }
 

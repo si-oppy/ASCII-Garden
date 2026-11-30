@@ -501,7 +501,7 @@
       habitat = habitat || 'pond';
       shapeHabitat(habitat, 'medium');
       t.level = habitat === 'stream' ? 0.86 : 0.74;
-      t.recomputeFlow();
+      t.fillWater(); t.recomputeFlow();
       for (let k = 0; k < t.silt.length; k++) { // sludge settles where the water is slow
         const x = k % t.cols, y = Math.floor(k / t.cols), slow = 1 - Math.min(1, Math.hypot(t.fx[k], t.fy[k]) / 45);
         t.silt[k] = clamp((0.25 + N.noise3(x * 0.12, y * 0.12, 4.4) * 0.9) * (0.3 + 0.7 * slow), 0, 0.95);
