@@ -1,0 +1,44 @@
+{
+  "name": "ascii-garden",
+  "version": "1.0.0",
+  "description": "A top-down ASCII water garden / koi pond live wallpaper with multi-monitor support.",
+  "main": "electron/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "interact": "electron . --interact",
+    "web": "npx --yes http-server web -p 8080 -c-1",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "optionalDependencies": {
+    "koffi": "^2.9.1"
+  },
+  "allowScripts": {
+    "electron": true,
+    "koffi": true
+  },
+  "build": {
+    "appId": "dev.asciigarden.app",
+    "productName": "ASCII Garden",
+    "files": [
+      "electron/**",
+      "web/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.entertainment"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    }
+  }
+}

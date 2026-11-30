@@ -1,0 +1,840 @@
+/* ASCII renderer: rasterises the pond into a character grid aligned to world space, so every
+   monitor window draws its own slice of one continuous pond. Only changed cells are redrawn. */
+(function (root) {
+  'use strict';
+  const N = root.PondNoise, S = root.PondSpecies, SIM = root.PondSim;
+  const SPINE = SIM.SPINE, STRIDE = SIM.STRIDE;
+  const FONT = '"Cascadia Mono","SF Mono","Consolas","DejaVu Sans Mono","Menlo","Liberation Mono",monospace';
+
+  const THEMES = {
+    day: { deep: [7, 38, 52], shallow: [24, 86, 94], wfg: [70, 150, 165], glint: [190, 236, 240], foam: [225, 250, 255],
+      land: [22, 34, 20], grass: [86, 138, 62], sand: [62, 56, 44], pebble: [150, 142, 122], light: 1, tint: [0, 0, 0] },
+    dusk: { deep: [22, 22, 46], shallow: [66, 52, 84], wfg: [170, 116, 140], glint: [255, 196, 150], foam: [255, 226, 210],
+      land: [26, 20, 28], grass: [110, 96, 80], sand: [62, 48, 52], pebble: [150, 120, 120], light: 0.85, tint: [30, 8, 10] },
+    night: { deep: [3, 9, 20], shallow: [9, 26, 42], wfg: [44, 80, 120], glint: [150, 185, 245], foam: [180, 210, 255],
+      land: [6, 12, 10], grass: [36, 64, 44], sand: [22, 24, 30], pebble: [70, 76, 90], light: 0.5, tint: [0, 4, 16] },
+  };
+
+  const pack = (r, g, b) => ((r < 0 ? 0 : r > 255 ? 31 : r >> 3) << 10) | ((g < 0 ? 0 : g > 255 ? 31 : g >> 3) << 5) | (b < 0 ? 0 : b > 255 ? 31 : b >> 3);
+  const COLSTR = new Array(32768);
+  const colStr = (k) => COLSTR[k] || (COLSTR[k] = 'rgb(' + (((k >> 10) & 31) * 8.226 | 0) + ',' + (((k >> 5) & 31) * 8.226 | 0) + ',' + ((k & 31) * 8.226 | 0) + ')');
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const C = (s) => s.charCodeAt(0);
+  const popcount = (m) => { let n = 0; while (m) { m &= m - 1; n++; } return n; };
+
+  function dirChar(ang) {
+    let a = (ang * 180) / Math.PI; a = ((a % 180) + 180) % 180;
+    if (a < 24 || a >= 156) return 45; // -
+    if (a < 70) return 92;             // \  (screen y points down)
+    if (a < 110) return 124;           // |
+    return 47;                         // /
+  }
+  // 2x2 sub-cell coverage (TL,TR,BL,BR bits) -> anti-aliased edge glyph
+  const EDGE = [' ', '.', ',', '_', "'", '/', '/', 'J', '`', '\\', '\\', 'L', '"', '7', 'F', '#'].map(C);
+  // index = TL*8 + TR*4 + BL*2 + BR
+  EDGE[0b0001] = C('.'); EDGE[0b0010] = C(','); EDGE[0b0011] = C('_'); EDGE[0b0100] = C("'"); EDGE[0b0101] = C(')');
+  EDGE[0b0110] = C('/'); EDGE[0b0111] = C('/'); EDGE[0b1000] = C('`'); EDGE[0b1001] = C('\\'); EDGE[0b1010] = C('(');
+  EDGE[0b1011] = C('\\'); EDGE[0b1100] = C('"'); EDGE[0b1101] = C('\\'); EDGE[0b1110] = C('/');
+  const FISH_FILL = [C('#'), C('#'), C('='), C('+')];
+
+  // ---- 3x4 sub-cell shape matching: for every coverage mask pick the glyph whose ink best fits it
+  const SUB_C = 3, SUB_R = 4, NSUB = 12, FULL = 4095;
+  const GLYPH_SET = " .,:;'`\"-_~=^/\\|()[]<>".split('');
+  const glyphCache = {};
+  function buildGlyphTable(fontPx) {
+    if (glyphCache[fontPx]) return glyphCache[fontPx];
+    const F = 48, cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : document.createElement('canvas');
+    let cx = cv.getContext('2d');
+    cx.font = `${F}px ${FONT}`;
+    const W = Math.ceil(cx.measureText('M').width), H = Math.ceil(F * 1.2);
+    cv.width = W; cv.height = H; cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.font = `${F}px ${FONT}`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#fff';
+    const inks = [];
+    for (const g of GLYPH_SET) {
+      cx.clearRect(0, 0, W, H); cx.fillText(g, W / 2, H / 2 + 0.5);
+      const d = cx.getImageData(0, 0, W, H).data, v = new Float32Array(NSUB);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const a = d[(y * W + x) * 4 + 3]; if (!a) continue;
+        v[Math.min(SUB_R - 1, Math.floor((y / H) * SUB_R)) * SUB_C + Math.min(SUB_C - 1, Math.floor((x / W) * SUB_C))] += a;
+      }
+      const area = (W / SUB_C) * (H / SUB_R) * 255 * 0.4;
+      for (let k = 0; k < NSUB; k++) v[k] = Math.min(1, v[k] / area);
+      inks.push(v);
+    }
+    const table = new Uint8Array(4096);
+    for (let m = 1; m < 4096; m++) {
+      let best = 0, bs = Infinity;
+      for (let gi = 1; gi < GLYPH_SET.length; gi++) {
+        const v = inks[gi]; let sc = 0;
+        for (let k = 0; k < NSUB; k++) { const t = (m >> k) & 1, e = v[k] - t; sc += t ? e * e * 1.2 : e * e; }
+        if (sc < bs) { bs = sc; best = gi; }
+      }
+      table[m] = C(GLYPH_SET[best]);
+    }
+    table[0] = 32;
+    return (glyphCache[fontPx] = table);
+  }
+
+  class Renderer {
+    constructor(canvas, view) {
+      this.canvas = canvas; this.ctx = canvas.getContext('2d', { alpha: false });
+      this.view = view; this.world = null; this.meta = new Map(); this.snaps = []; this.offset = null;
+      this.delay = 1 / 30; this.settings = { ...SIM.DEFAULT_SETTINGS }; this.theme = THEMES.day;
+      this.selectedId = null; this.hoverId = null; this.ghost = null; this.cursor = null;
+      this.lastFish = []; this.fireflies = []; this.t = 0;
+      this.layout();
+    }
+
+    setView(v) { this.view = v; this.layout(); }
+
+    setWorld(info) {
+      const old = this.world;
+      this.world = info;
+      this.meta = new Map(info.fish.map((f) => [f.id, f]));
+      const s = info.settings;
+      const relayout = !old || s.fontSize !== this.settings.fontSize || s.banks !== this.settings.banks || s.theme !== this.settings.theme ||
+        JSON.stringify(old.rects) !== JSON.stringify(info.rects);
+      this.settings = { ...s };
+      this.themeName = SIM.resolveTheme(s.theme);
+      this.theme = THEMES[this.themeName] || THEMES.day;
+      this.critMeta = new Map((info.critters || []).map((c) => [c.id, c]));
+      this.plants = { submerged: [], floating: [], top: [] };
+      for (const p of info.plants) {
+        const k = S.plantById[p.type].kind;
+        (k === 'submerged' ? this.plants.submerged : k === 'floating' ? this.plants.floating : this.plants.top).push(p);
+      }
+      this.plants.floating.sort((a, b) => (a.type === 'duckweed') - (b.type === 'duckweed') || b.size - a.size);
+      if (relayout) this.layout();
+      this.makeFireflies();
+    }
+
+    pushSnap(snap, nowSec) {
+      const off = snap.t - nowSec;
+      if (this.offset === null || off > this.offset || Math.abs(off - this.offset) > 1) this.offset = off;
+      else this.offset += (off - this.offset) * 0.02;
+      this.snaps.push(snap);
+      if (this.snaps.length > 8) this.snaps.shift();
+    }
+
+    // ---------------------------------------------------------------- layout & static layers
+    layout() {
+      const v = this.view, dpr = (this.dpr = window.devicePixelRatio || 1);
+      this.canvas.width = Math.max(1, Math.round(v.w * dpr)); this.canvas.height = Math.max(1, Math.round(v.h * dpr));
+      this.canvas.style.width = v.w + 'px'; this.canvas.style.height = v.h + 'px';
+      const fs = this.settings.fontSize;
+      const ctx = this.ctx;
+      ctx.font = `${fs * dpr}px ${FONT}`;
+      this.cwDev = Math.max(2, Math.round(ctx.measureText('M').width));
+      this.chDev = Math.max(4, Math.round(fs * dpr * 1.2));
+      this.cw = this.cwDev / dpr; this.ch = this.chDev / dpr;
+      this.GLYPH = buildGlyphTable(fs);
+      this.SX = new Float32Array(NSUB); this.SY = new Float32Array(NSUB);
+      for (let r = 0; r < SUB_R; r++) for (let c = 0; c < SUB_C; c++) { this.SX[r * SUB_C + c] = ((c + 0.5) / SUB_C - 0.5) * this.cw; this.SY[r * SUB_C + c] = ((r + 0.5) / SUB_R - 0.5) * this.ch; }
+      this.gx0 = Math.floor(v.x / this.cw); this.gy0 = Math.floor(v.y / this.ch);
+      this.oxDev = Math.round((this.gx0 * this.cw - v.x) * dpr); this.oyDev = Math.round((this.gy0 * this.ch - v.y) * dpr);
+      this.cols = Math.ceil((this.canvas.width - this.oxDev) / this.cwDev) + 1;
+      this.rows = Math.ceil((this.canvas.height - this.oyDev) / this.chDev) + 1;
+      const n = (this.n = this.cols * this.rows);
+      this.CH = new Uint8Array(n); this.FG = new Uint16Array(n); this.BG = new Uint16Array(n); this.Z = new Uint8Array(n);
+      this.PREV = new Float64Array(n).fill(-1); this.WB = new Float32Array(n * 3); this.SBG = new Float32Array(n * 3);
+      this.BANK = new Uint8Array(n); this.BCH = new Uint8Array(n); this.BFG = new Uint16Array(n); this.DEPTH = new Float32Array(n);
+      this.RIP = new Float32Array(n); this.RANG = new Float32Array(n);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      this.buildStatic();
+    }
+
+    inUnion(x, y) {
+      const rects = this.world ? this.world.rects : [this.view];
+      for (const r of rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
+      return false;
+    }
+
+    buildStatic() {
+      const th = this.theme, banks = this.settings.banks, B = SIM.BANK_PX;
+      const radii = [6, 12, 20, 30, 42, 56, 75, 100, 140, 190, 260];
+      const dirs = []; for (let i = 0; i < 16; i++) dirs.push([Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]);
+      for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
+        const i = r * this.cols + c, gx = this.gx0 + c, gy = this.gy0 + r;
+        const x = (gx + 0.5) * this.cw, y = (gy + 0.5) * this.ch;
+        let d = 320;
+        if (!this.inUnion(x, y)) d = 0;
+        else for (const q of dirs) {
+          let k = 0;
+          while (k < radii.length && radii[k] < d && this.inUnion(x + q[0] * radii[k], y + q[1] * radii[k])) k++;
+          if (k === radii.length || radii[k] >= d) continue;
+          let lo = k ? radii[k - 1] : 0, hi = radii[k];
+          for (let it = 0; it < 6; it++) { const m = (lo + hi) / 2; if (this.inUnion(x + q[0] * m, y + q[1] * m)) lo = m; else hi = m; }
+          d = Math.min(d, hi);
+        }
+        const nz = N.noise3(gx * 0.11, gy * 0.22, 3.3), h = N.hash2(gx, gy, 7);
+        const thr = banks ? B * clamp(0.45 + 0.95 * (nz + 0.5) + N.noise3(gx * 0.4, gy * 0.8, 1.7) * 0.25, 0.3, 1.25) : 0;
+        let bank = 0;
+        if (banks && d < thr) bank = d < thr * 0.55 ? 2 : 1;
+        this.BANK[i] = bank;
+        const depth = clamp((d - thr) / 240, 0, 1);
+        this.DEPTH[i] = depth;
+        let bg;
+        if (bank === 2) {
+          bg = mul(th.land, 0.8 + 0.4 * h);
+          const gch = h < 0.35 ? ' ' : h < 0.55 ? ',' : h < 0.7 ? "'" : h < 0.8 ? '`' : h < 0.88 ? '"' : h < 0.97 ? ';' : '*';
+          let fg = mul(th.grass, 0.7 + 0.5 * N.hash2(gx, gy, 9));
+          if (gch === '*') fg = mul([[240, 200, 220], [250, 230, 120], [235, 235, 240]][Math.floor(N.hash2(gx, gy, 3) * 3)], th.light);
+          this.BCH[i] = C(gch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+        } else if (bank === 1) {
+          bg = mul(th.sand, 0.75 + 0.45 * h);
+          const pch = h < 0.22 ? '.' : h < 0.34 ? 'o' : h < 0.4 ? 'O' : h < 0.47 ? ',' : h < 0.53 ? 'c' : h < 0.58 ? '0' : ' ';
+          const fg = mul(th.pebble, 0.65 + 0.55 * N.hash2(gx, gy, 5));
+          this.BCH[i] = C(pch); this.BFG[i] = pack(fg[0], fg[1], fg[2]);
+        } else {
+          const lf = N.noise3(gx * 0.02, gy * 0.04, 9.1) * 0.45 + N.noise3(gx * 0.07, gy * 0.14, 2.2) * 0.12;
+          const dd = Math.sqrt(depth);
+          bg = mix(th.shallow, th.deep, clamp(dd * 0.85 + lf + 0.1, 0, 1));
+        }
+        this.SBG[i * 3] = bg[0]; this.SBG[i * 3 + 1] = bg[1]; this.SBG[i * 3 + 2] = bg[2];
+      }
+      this.PREV.fill(-1);
+    }
+
+    makeFireflies() {
+      this.fireflies = [];
+      if (!this.world) return;
+      const rects = this.world.rects, area = rects.reduce((a, r) => a + r.w * r.h, 0);
+      const n = clamp(Math.round(area / 50000), 8, 90);
+      for (let i = 0; i < n; i++) {
+        const r = rects[i % rects.length];
+        this.fireflies.push({ x: r.x + N.hash2(i, 1, 77) * r.w, y: r.y + N.hash2(i, 2, 77) * r.h, k: i });
+      }
+    }
+
+    // ---------------------------------------------------------------- cell writes
+    idx(gx, gy) {
+      const c = gx - this.gx0, r = gy - this.gy0;
+      return c < 0 || r < 0 || c >= this.cols || r >= this.rows ? -1 : r * this.cols + c;
+    }
+    put(i, ch, fg, bg, z) {
+      if (i < 0 || z < this.Z[i]) return;
+      if (this.ghostMode) {
+        if (this.BANK[i] === 2) return;
+        const w = this.WB;
+        fg = mix([w[i * 3], w[i * 3 + 1], w[i * 3 + 2]], fg, 0.55); bg = null; z = 9;
+      }
+      this.Z[i] = z;
+      this.CH[i] = ch; this.FG[i] = pack(fg[0], fg[1], fg[2]);
+      if (bg) this.BG[i] = pack(bg[0], bg[1], bg[2]);
+    }
+    putW(x, y, ch, fg, bg, z) { this.put(this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch)), ch, fg, bg, z); }
+    wb(i) { const w = this.WB; return [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; }
+    lit(c) { const th = this.theme; return [c[0] * th.light + th.tint[0], c[1] * th.light + th.tint[1], c[2] * th.light + th.tint[2]]; }
+
+    stroke(x, y, ang, len, z, fg, tip, opt) {
+      const step = Math.min(this.cw, this.ch) * 0.45, dx = Math.cos(ang), dy = Math.sin(ang);
+      const ch = dirChar(ang); let last = -2;
+      for (let d = (opt && opt.start) || 0; d <= len; d += step) {
+        const i = this.idx(Math.floor((x + dx * d) / this.cw), Math.floor((y + dy * d) / this.ch));
+        if (i === last || i < 0) continue;
+        last = i;
+        if (opt && opt.water && this.BANK[i]) continue;
+        const k = d / len;
+        this.put(i, tip && k > 0.82 ? tip : ch, typeof fg === 'function' ? fg(k, i) : fg, opt && opt.bg, z);
+      }
+    }
+    // filled disc with anti-aliased rim; inside(x,y)->bool optional shape override
+    blob(cx, cy, R, z, inside, cell) {
+      const cw = this.cw, ch = this.ch;
+      const g0 = Math.floor((cx - R) / cw), g1 = Math.floor((cx + R) / cw), h0 = Math.floor((cy - R) / ch), h1 = Math.floor((cy + R) / ch);
+      for (let gy = h0; gy <= h1; gy++) for (let gx = g0; gx <= g1; gx++) {
+        const i = this.idx(gx, gy); if (i < 0) continue;
+        const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch, ex = cw * 0.45, ey = ch * 0.45;
+        const c0 = inside(x, y);
+        let m = 0;
+        if (c0 === inside(x - ex, y - ey) && c0 === inside(x + ex, y - ey) && c0 === inside(x - ex, y + ey) && c0 === inside(x + ex, y + ey)) m = c0 ? FULL : 0;
+        else for (let k = 0; k < NSUB; k++) if (inside(x + this.SX[k], y + this.SY[k])) m |= 1 << k;
+        if (m) cell(i, m === FULL, this.GLYPH[m], x, y);
+      }
+    }
+
+    // Generic multi-material shape. sample(x,y) -> material index (0 = empty).
+    // mats[k] = { base, fg, bg, ch } (or a function (i,x,y)->style). Cells mixing two materials draw the
+    // minority as a matched glyph over the majority's background, so internal boundaries stay sharp.
+    shape(x0, y0, x1, y1, z, sample, mats, opt) {
+      const cw = this.cw, ch = this.ch, ids = this._ids || (this._ids = new Uint8Array(NSUB)), cnt = this._cnt || (this._cnt = new Uint8Array(32));
+      for (let gy = Math.floor(y0 / ch); gy <= Math.floor(y1 / ch); gy++) for (let gx = Math.floor(x0 / cw); gx <= Math.floor(x1 / cw); gx++) {
+        const i = this.idx(gx, gy); if (i < 0 || (opt && opt.water && this.BANK[i])) continue;
+        const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
+        cnt.fill(0); let cover = 0;
+        const m0 = sample(x, y), ex = cw * 0.45, ey = ch * 0.45;
+        if (m0 === sample(x - ex, y - ey) && m0 === sample(x + ex, y - ey) && m0 === sample(x - ex, y + ey) && m0 === sample(x + ex, y + ey)) {
+          if (!m0) continue;
+          ids.fill(m0); cnt[m0] = NSUB; cover = NSUB;
+        } else for (let k = 0; k < NSUB; k++) { const m = sample(x + this.SX[k], y + this.SY[k]); ids[k] = m; if (m) { cnt[m]++; cover++; } }
+        if (!cover) continue;
+        let A = 0, B = 0;
+        for (let m = 1; m < 32; m++) if (cnt[m] && (!A || cnt[m] > cnt[A])) A = m;
+        for (let m = 1; m < 32; m++) if (m !== A && cnt[m] && (!B || cnt[m] > cnt[B])) B = m;
+        const st = (m) => { const v = mats[m]; return typeof v === 'function' ? v(i, x, y) : v; };
+        const sa = st(A);
+        if (cover < NSUB) {
+          let mask = 0; for (let k = 0; k < NSUB; k++) if (ids[k]) mask |= 1 << k;
+          this.put(i, sa.edge || this.GLYPH[mask], sa.base || sa.bg || sa.fg, null, z);
+        } else if (B && cnt[B] >= 2 && (st(B).line || sa.line || st(B).glyph)) {
+          const sb = st(B);
+          if (sb.line && cnt[B] >= 4) this.put(i, sb.line, sb.fg, sa.bg || sa.base, z);
+          else if (sa.line) this.put(i, sa.line, sa.fg, sb.bg || sb.base, z);
+          else if (sb.glyph) { let mask = 0; for (let k = 0; k < NSUB; k++) if (ids[k] === B) mask |= 1 << k; this.put(i, this.GLYPH[mask], sb.base || sb.fg, sa.bg || sa.base, z); }
+          else this.put(i, sa.ch == null ? 32 : sa.ch, sa.fg || sa.base, sa.bg || sa.base, z);
+        } else this.put(i, sa.line || (sa.ch == null ? 32 : sa.ch), sa.fg || sa.base, sa.bg || sa.base, z);
+      }
+    }
+
+    // ---------------------------------------------------------------- frame
+    interpolate(rt) {
+      const sn = this.snaps;
+      if (!sn.length) return null;
+      let a = sn[sn.length - 1], b = a, al = 0;
+      for (let k = sn.length - 1; k > 0; k--) {
+        if (sn[k - 1].t <= rt && sn[k].t >= rt) { a = sn[k - 1]; b = sn[k]; al = (rt - a.t) / Math.max(1e-6, b.t - a.t); break; }
+      }
+      if (rt < sn[0].t) { a = b = sn[0]; al = 0; }
+      if (!b.map) { b.map = new Map(); for (let o = 0; o < b.fish.length; o += STRIDE) b.map.set(b.fish[o], o); }
+      const out = [];
+      for (let o = 0; o < a.fish.length; o += STRIDE) {
+        const id = a.fish[o], m = this.meta.get(id); if (!m) continue;
+        const ob = b.map.get(id), fb = ob === undefined ? a.fish : b.fish, q = ob === undefined ? o : ob, A = a.fish;
+        const pts = new Float32Array(SPINE * 2);
+        for (let j = 0; j < SPINE * 2; j++) pts[j] = A[o + 6 + j] + (fb[q + 6 + j] - A[o + 6 + j]) * al;
+        out.push({ id, m, pts, size: A[o + 5] + (fb[q + 5] - A[o + 5]) * al, phase: A[o + 1] + (fb[q + 1] - A[o + 1]) * al, amp: A[o + 2] + (fb[q + 2] - A[o + 2]) * al,
+          depth: A[o + 3] + (fb[q + 3] - A[o + 3]) * al, sn: A[o + 4] });
+      }
+      return { fish: out, food: b.food, rip: b.rip, crit: this.interpCrit(a, b, al), t: a.t + (b.t - a.t) * al };
+    }
+
+    render(nowSec) {
+      if (!this.world || !this.snaps.length) return;
+      const rt = nowSec + this.offset - this.delay;
+      const st = this.interpolate(rt);
+      if (!st) return;
+      const t = (this.t = st.t);
+      if (this.settings.theme === 'auto' && nowSec - (this.themeCheck || 0) > 20) { // follow the clock
+        this.themeCheck = nowSec;
+        const tn = SIM.resolveTheme('auto');
+        if (tn !== this.themeName) { this.themeName = tn; this.theme = THEMES[tn]; this.buildStatic(); }
+      }
+      this.Z.fill(0);
+      this.ripples(st.rip, t);
+      this.water(t);
+      const geo = st.fish.map((f) => this.fishGeom(f));
+      this.lastFish = geo;
+      if (this.settings.shadows) for (const g of geo) this.fishShadow(g);
+      const crit = (this.lastCrit = st.crit);
+      if (this.settings.shadows) this.critterShadows(crit);
+      for (const p of this.plants.submerged) this.drawPlant(p, t);
+      this.drawCritters(crit, 'under');
+      const layer = geo.map((g) => ({ depth: g.depth, g }));
+      for (const c of crit) if (c.code === 1 && c.state !== 2) layer.push({ depth: Math.max(0, c.a), c });
+      layer.sort((a, b) => b.depth - a.depth);
+      for (const L of layer) L.g ? this.drawFish(L.g) : this.drawCritter(L.c);
+      this.drawCritters(crit, 'surface');
+      this.food(st.food);
+      for (const p of this.plants.floating) this.drawPlant(p, t);
+      for (const p of this.plants.top) this.drawPlant(p, t);
+      this.drawCritters(crit, 'above');
+      if (this.settings.fireflies && this.themeName !== 'day') this.drawFireflies(t);
+      if (this.ghost) { this.ghostMode = true; this.drawPlant({ ...this.ghost, seed: 4242, rot: 0.6, flower: true }, t); this.ghostMode = false; }
+      this.labels(geo);
+      this.critLabels(crit);
+      this.blit();
+    }
+
+    ripples(rip, t) {
+      this.RIP.fill(0);
+      const cw = this.cw, ch = this.ch;
+      for (let k = 0; k < rip.length; k += 4) {
+        const age = t - rip[k + 2]; if (age < 0) continue;
+        const speed = Math.floor(rip[k + 3] / 4), amp0 = rip[k + 3] - speed * 4;
+        const rings = [[1, 1], [0.62, 0.55], [0.3, 0.3]];
+        for (const [f, s] of rings) {
+          const R = age * speed * f, width = 7 + age * 5, amp = amp0 * s * Math.exp(-age * 1.1) * clamp(R / 8, 0, 1);
+          if (amp < 0.06) continue;
+          const x = rip[k], y = rip[k + 1], E = R + width;
+          const g0 = Math.floor((x - E) / cw), g1 = Math.floor((x + E) / cw), h0 = Math.floor((y - E) / ch), h1 = Math.floor((y + E) / ch);
+          for (let gy = h0; gy <= h1; gy++) for (let gx = g0; gx <= g1; gx++) {
+            const i = this.idx(gx, gy); if (i < 0) continue;
+            const dx = (gx + 0.5) * cw - x, dy = (gy + 0.5) * ch - y, d = Math.sqrt(dx * dx + dy * dy);
+            const v = amp * (1 - Math.abs(d - R) / width);
+            if (v > this.RIP[i]) { this.RIP[i] = v; this.RANG[i] = Math.atan2(dy, dx) + Math.PI / 2; }
+          }
+        }
+      }
+    }
+
+    water(t) {
+      const th = this.theme, act = this.settings.waterActivity, cols = this.cols;
+      const SBG = this.SBG, WB = this.WB, RIP = this.RIP, tt = t * act;
+      const wfg = th.wfg, gl = th.glint, foam = th.foam;
+      for (let r = 0; r < this.rows; r++) {
+        const gy = this.gy0 + r;
+        for (let c = 0; c < cols; c++) {
+          const i = r * cols + c, gx = this.gx0 + c;
+          if (this.BANK[i]) {
+            this.CH[i] = this.BCH[i]; this.FG[i] = this.BFG[i]; this.Z[i] = 1;
+            this.BG[i] = pack(SBG[i * 3], SBG[i * 3 + 1], SBG[i * 3 + 2]);
+            WB[i * 3] = SBG[i * 3]; WB[i * 3 + 1] = SBG[i * 3 + 1]; WB[i * 3 + 2] = SBG[i * 3 + 2];
+            continue;
+          }
+          const rp = RIP[i];
+          let br = SBG[i * 3], bgg = SBG[i * 3 + 1], bb = SBG[i * 3 + 2];
+          if (rp > 0) { const k = Math.min(1, rp) * 0.22; br += (foam[0] - br) * k; bgg += (foam[1] - bgg) * k; bb += (foam[2] - bb) * k; }
+          WB[i * 3] = br; WB[i * 3 + 1] = bgg; WB[i * 3 + 2] = bb;
+          this.BG[i] = pack(br, bgg, bb);
+          if (rp > 0.16) {
+            const k = Math.min(1, rp);
+            this.CH[i] = rp > 0.5 ? dirChar(this.RANG[i]) : rp > 0.3 ? 126 : 46;
+            this.FG[i] = pack(wfg[0] + (foam[0] - wfg[0]) * k, wfg[1] + (foam[1] - wfg[1]) * k, wfg[2] + (foam[2] - wfg[2]) * k);
+            continue;
+          }
+          const v = N.noise3(gx * 0.07 + tt * 0.05, gy * 0.17, tt * 0.09) + 0.55 * N.noise3(gx * 0.19, gy * 0.42 - tt * 0.06, tt * 0.21 + 20);
+          const vv = v + rp;
+          let chc = 32;
+          if (vv > 0.66) chc = 126; else if (vv > 0.55) chc = 45; else if (vv > 0.47) chc = 46;
+          else if (vv < -0.72) chc = 39;
+          this.CH[i] = chc;
+          if (chc !== 32) {
+            const k = clamp((Math.abs(vv) - 0.4) * 1.8, 0, 1) * (0.5 + 0.5 * (1 - this.DEPTH[i]));
+            this.FG[i] = pack(wfg[0] + (gl[0] - wfg[0]) * k, wfg[1] + (gl[1] - wfg[1]) * k, wfg[2] + (gl[2] - wfg[2]) * k);
+          }
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------- fish
+    fishGeom(f) {
+      const m = f.m, spec = S.fishById[m.species] || S.fish[0], size = f.size || m.size;
+      const Q = new Float32Array(SPINE * 2), P = f.pts;
+      const nx = new Float32Array(SPINE), ny = new Float32Array(SPINE);
+      for (let i = 0; i < SPINE; i++) {
+        const a = Math.max(0, i - 1), b = Math.min(SPINE - 1, i + 1);
+        let tx = P[a * 2] - P[b * 2], ty = P[a * 2 + 1] - P[b * 2 + 1];
+        const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+        nx[i] = -ty; ny[i] = tx;
+        const s = i / (SPINE - 1);
+        const lat = Math.sin(f.phase - s * 5.4) * size * 0.05 * f.amp * (0.12 + s * s * 1.15);
+        Q[i * 2] = P[i * 2] + nx[i] * lat; Q[i * 2 + 1] = P[i * 2 + 1] + ny[i] * lat;
+      }
+      const wmax = size * spec.width, reach = Math.max(wmax, size * spec.tail) + size * 0.2;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < SPINE; i++) { x0 = Math.min(x0, Q[i * 2]); x1 = Math.max(x1, Q[i * 2]); y0 = Math.min(y0, Q[i * 2 + 1]); y1 = Math.max(y1, Q[i * 2 + 1]); }
+      // pectoral (and pelvic) fins as tapered segments
+      const fins = [];
+      const addFin = (s, len, spread, flapK) => {
+        const i = Math.round(s * (SPINE - 1)), w = this.bodyW(spec, size, s);
+        const tx = ny[i], ty = -nx[i]; // forward tangent
+        for (const side of [-1, 1]) {
+          const flap = Math.sin(f.phase * 0.5 + side * 1.3) * 0.28 * flapK;
+          const ang = Math.atan2(ty, tx) + Math.PI + side * (spread + flap) * -1;
+          const ax = Q[i * 2] + nx[i] * w * 0.7 * side, ay = Q[i * 2 + 1] + ny[i] * w * 0.7 * side;
+          // rotate backward direction outward on the correct side
+          const bx = -tx, by = -ty, ox = nx[i] * side, oy = ny[i] * side;
+          const k = spread + flap, dxf = bx * Math.cos(k) + ox * Math.sin(k), dyf = by * Math.cos(k) + oy * Math.sin(k);
+          fins.push({ ax, ay, dx: dxf * len, dy: dyf * len, thick: size * 0.038, ang });
+        }
+      };
+      addFin(0.22, size * 0.17, 0.95, 1);
+      if (size > 100) addFin(0.5, size * 0.08, 0.7, 0.4);
+      return { id: f.id, m, spec, size, Q, nx, ny, fins, depth: f.depth, wmax,
+        x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach, hs: 0, hside: 0, hk: 0 };
+    }
+
+    bodyW(spec, size, s) {
+      const bf = spec.bodyFrac, wmax = size * spec.width;
+      if (s < bf) {
+        const u = s / bf;
+        if (u < 0.28) { const e = (0.28 - u) / 0.28; return wmax * Math.sqrt(Math.max(0, 1 - e * e)); }
+        return wmax * (1 - Math.pow((u - 0.28) / 0.72, 1.5) * 0.8);
+      }
+      return wmax * 0.2 * (1 - ((s - bf) / (1 - bf)) * 0.6);
+    }
+    finW(spec, size, s) {
+      const b0 = spec.bodyFrac - 0.04;
+      if (s < b0) return 0;
+      return size * spec.tail * Math.pow((s - b0) / (1 - b0), 0.75);
+    }
+
+    // 0 none, 1 fin, 2 body. Stores hs/hside/hk for the last body/fin hit.
+    sample(g, x, y, kLo, kHi) {
+      if (x < g.x0 || x > g.x1 || y < g.y0 || y > g.y1) return 0;
+      const Q = g.Q;
+      let best = Infinity, bk = 0, bt = 0, bcr = 0, raw = 0;
+      const k0 = kLo === undefined ? 0 : kLo, k1 = kHi === undefined ? SPINE - 2 : kHi;
+      for (let k = k0; k <= k1; k++) {
+        const ax = Q[k * 2], ay = Q[k * 2 + 1], ex = Q[k * 2 + 2] - ax, ey = Q[k * 2 + 3] - ay;
+        const px = x - ax, py = y - ay, l2 = ex * ex + ey * ey || 1;
+        const tr = (px * ex + py * ey) / l2, tc = tr < 0 ? 0 : tr > 1 ? 1 : tr;
+        const qx = px - ex * tc, qy = py - ey * tc, d2 = qx * qx + qy * qy;
+        if (d2 < best) { best = d2; bk = k; bt = tc; raw = tr; bcr = ex * py - ey * px; }
+      }
+      const d = Math.sqrt(best), s = (bk + bt) / (SPINE - 1);
+      const tailEnd = bk === SPINE - 2 && raw > 1;
+      g.hk = bk; g.hd = d; g.hw = tailEnd ? 0 : this.bodyW(g.spec, g.size, s); g.hfw = tailEnd ? 0 : this.finW(g.spec, g.size, s);
+      if (!tailEnd) {
+        const w = g.hw;
+        if (d < w) { g.hs = s; g.hside = (bcr < 0 ? -1 : 1) * d / w; g.hk = bk; return 2; }
+        const fw = this.finW(g.spec, g.size, s);
+        if (d < fw) {
+          const fork = s > 0.93 && d < fw * 0.5 * ((s - 0.93) / 0.07);
+          if (!fork) { g.hs = s; g.hk = bk; g.hang = Math.atan2(Q[bk * 2 + 3] - Q[bk * 2 + 1], Q[bk * 2 + 2] - Q[bk * 2]); return 1; }
+        }
+      }
+      let fmin = Infinity;
+      for (const fn of g.fins) {
+        const px = x - fn.ax, py = y - fn.ay, l2 = fn.dx * fn.dx + fn.dy * fn.dy;
+        const tc = clamp((px * fn.dx + py * fn.dy) / l2, 0, 1);
+        const qx = px - fn.dx * tc, qy = py - fn.dy * tc, dd = Math.sqrt(qx * qx + qy * qy) - fn.thick * (1 - tc * 0.55);
+        if (dd < 0) { g.hang = Math.atan2(fn.dy, fn.dx); g.hfin = dd; return 1; }
+        if (dd < fmin) fmin = dd;
+      }
+      g.hfin = fmin;
+      return 0;
+    }
+
+    cellRange(g, ox, oy) {
+      return [Math.floor((g.x0 + ox) / this.cw), Math.floor((g.x1 + ox) / this.cw), Math.floor((g.y0 + oy) / this.ch), Math.floor((g.y1 + oy) / this.ch)];
+    }
+
+    fishShadow(g) {
+      const off = 5 + (1 - g.depth) * 14, k = 0.74 + g.depth * 0.16;
+      const [c0, c1, r0, r1] = this.cellRange(g, off, off * 0.8);
+      for (let gy = r0; gy <= r1; gy++) for (let gx = c0; gx <= c1; gx++) {
+        const i = this.idx(gx, gy); if (i < 0 || this.Z[i] !== 0) continue;
+        if (this.sample(g, (gx + 0.5) * this.cw - off, (gy + 0.5) * this.ch - off * 0.8) !== 2) continue;
+        const W = this.WB;
+        W[i * 3] *= k; W[i * 3 + 1] *= k; W[i * 3 + 2] *= k;
+        this.BG[i] = pack(W[i * 3], W[i * 3 + 1], W[i * 3 + 2]);
+        const fg = this.FG[i];
+        this.FG[i] = pack(((fg >> 10) & 31) * 8 * k, ((fg >> 5) & 31) * 8 * k, (fg & 31) * 8 * k);
+      }
+    }
+
+    drawFish(g) {
+      const cw = this.cw, ch = this.ch, spec = g.spec, seed = g.m.seed, SX = this.SX, SY = this.SY;
+      const [c0, c1, r0, r1] = this.cellRange(g, 0, 0);
+      const fade = 0.04 + g.depth * 0.38, finA = spec.finAlpha * (1 - g.depth * 0.55);
+      const sel = g.id === this.selectedId || g.id === this.hoverId;
+      const margin = Math.hypot(cw, ch) * 0.5;
+      const gillPx = Math.max(cw * 0.45, g.size * 0.012);
+      const shadeCol = (col, sd, wb) => {
+        let c = this.lit(mul(col, 0.62 + 0.38 * Math.sqrt(Math.max(0, 1 - sd * sd)) + (sd < 0 ? 0.04 : -0.04)));
+        if (sel) c = mix(c, [255, 255, 255], 0.15);
+        return mix(c, wb, fade);
+      };
+      const bgOf = (c, wb) => mix(wb, mul(c, 0.8), 0.55 * (1 - g.depth * 0.6));
+      for (let gy = r0; gy <= r1; gy++) for (let gx = c0; gx <= c1; gx++) {
+        const i = this.idx(gx, gy); if (i < 0 || this.BANK[i]) continue;
+        const x = (gx + 0.5) * cw, y = (gy + 0.5) * ch;
+        let bm = 0, fm = 0, firstCol = null;
+        const rc = this.sample(g, x, y), cs = g.hs, csd = g.hside, ck = g.hk;
+        if (rc === 2 && g.hd < g.hw - margin) bm = FULL; // deep inside: no sub-samples needed
+        else if (rc === 0 && g.hd > Math.max(g.hw, g.hfw) + margin && g.hfin > margin) continue; // clearly outside
+        else for (let k = 0, lo = Math.max(0, g.hk - 2), hi = Math.min(SPINE - 2, g.hk + 2); k < NSUB; k++) {
+          const r = this.sample(g, x + SX[k], y + SY[k], lo, hi);
+          if (r === 2) { bm |= 1 << k; if (!firstCol) firstCol = spec.pattern(g.hs, g.hside, seed); }
+          else if (r === 1) fm |= 1 << k;
+        }
+        if (!bm && !fm) continue;
+        const wb = this.wb(i);
+        if (bm) {
+          const centre = rc === 2;
+          const s = centre ? cs : g.hs, sd = centre ? csd : 0.8;
+          g.hk = centre ? ck : g.hk;
+          const ca = shadeCol(centre ? spec.pattern(s, sd, seed) : firstCol, sd, wb);
+          if (bm !== FULL) { this.put(i, this.GLYPH[bm], ca, null, 2); continue; }
+          const as = Math.abs(sd), k0 = g.hk;
+          const spineAng = Math.atan2(g.Q[k0 * 2 + 3] - g.Q[k0 * 2 + 1], g.Q[k0 * 2 + 2] - g.Q[k0 * 2]);
+          let chr, col = ca;
+          const gillS = 0.16 + 0.07 * as * as;
+          if (Math.abs(s - gillS) * g.size < gillPx && as < 0.9) { chr = dirChar(spineAng + Math.PI / 2); col = mul(ca, 0.72); }
+          else if (s > 0.3 && s < 0.64 && as * g.wmax < ch * 0.32 && g.wmax > ch * 0.55) { chr = dirChar(spineAng); col = mul(ca, 0.8); }
+          else if (s < gillS) { this.put(i, as > 0.75 ? 58 : 32, col, mix(wb, ca, 0.85), 2); continue; } // smooth head
+          else chr = FISH_FILL[as < 0.38 ? 0 : as < 0.7 ? 1 : as < 0.88 ? 2 : 3];
+          this.put(i, chr, col, bgOf(ca, wb), 2);
+          continue;
+        }
+        if (this.Z[i] > 2) continue;
+        this.sample(g, x, y);
+        const col = mix(wb, this.lit(spec.fin), finA);
+        const n = popcount(fm);
+        this.put(i, n >= 10 ? dirChar(g.hang || 0) : this.GLYPH[fm], col, null, 2);
+      }
+      // eyes, with a highlight on large fish
+      const ei = Math.max(1, Math.round(0.07 * (SPINE - 1))), ew = this.bodyW(spec, g.size, ei / (SPINE - 1)) * 0.62;
+      const dark = spec.id === 'showa' ? [235, 235, 225] : [12, 12, 16];
+      for (const sd of [-1, 1]) {
+        const ex = g.Q[ei * 2] + g.nx[ei] * ew * sd, ey = g.Q[ei * 2 + 1] + g.ny[ei] * ew * sd;
+        const i = this.idx(Math.floor(ex / cw), Math.floor(ey / ch));
+        if (i >= 0 && this.Z[i] === 2 && this.sample(g, ex, ey) === 2) this.put(i, g.size > 160 ? C('@') : 111, mix(dark, this.wb(i), fade), null, 2);
+      }
+      // koi barbels
+      if (spec.id !== 'goldfish' && spec.id !== 'comet' && spec.id !== 'shubunkin' && spec.id !== 'orfe' && g.size > 120) {
+        const hx = g.Q[0], hy = g.Q[1], ha = Math.atan2(g.Q[1] - g.Q[3], g.Q[0] - g.Q[2]);
+        for (const sd of [-1, 1]) {
+          const a = ha + sd * 0.55, L = g.size * 0.05;
+          const bx = hx + Math.cos(a) * L, by = hy + Math.sin(a) * L, i = this.idx(Math.floor(bx / cw), Math.floor(by / ch));
+          if (i >= 0 && this.Z[i] < 2) this.put(i, dirChar(a), mix(this.lit(spec.pattern(0.02, 0, seed)), this.wb(i), 0.35 + fade), null, 2);
+        }
+      }
+    }
+
+    food(food) {
+      for (let k = 0; k < food.length; k += 3) {
+        const age = food[k + 2], i = this.idx(Math.floor(food[k] / this.cw), Math.floor(food[k + 1] / this.ch));
+        if (i < 0 || this.BANK[i]) continue;
+        const col = mix(this.lit([214, 158, 90]), this.wb(i), clamp((age - 30) / 20, 0, 0.8));
+        this.put(i, age < 25 ? 111 : 46, col, null, 3);
+      }
+    }
+
+    // ---------------------------------------------------------------- plants
+    drawPlant(p, t) {
+      const fn = this['plant_' + p.type];
+      if (fn) fn.call(this, p, t, N.mulberry32(p.seed));
+    }
+
+    pad(cx, cy, R, rot, z, base, notch, opts) {
+      const th = this.theme, light = th.light;
+      const dark = this.lit(mul(base, 0.72)), rim = this.lit(mix(base, [210, 230, 150], 0.35)), vein = this.lit(mix(base, [200, 230, 140], 0.25));
+      const inside = (x, y) => {
+        const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+        if (d2 > R * R) return 0;
+        if (notch) { let a = Math.atan2(dy, dx) - rot; a = Math.atan2(Math.sin(a), Math.cos(a)); if (Math.abs(a) < 0.3 && d2 > R * R * 0.01) return 0; }
+        return 1;
+      };
+      void light;
+      this.blob(cx, cy, R, z, inside, (i, full, edgeCh, x, y) => {
+        if (opts && opts.water && this.BANK[i]) return;
+        if (!full) { this.put(i, edgeCh, rim, null, z); return; }
+        const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+        const va = a - rot, vk = Math.abs(Math.sin(va * 4));
+        const shade = 0.85 + 0.15 * Math.cos(a + 2.4);
+        let chr = 32, fg = vein;
+        if (d > R * 0.22 && vk < 0.22) chr = dirChar(a);
+        else if (N.hash2(Math.floor(x), Math.floor(y), 3) < 0.08) { chr = 46; fg = rim; }
+        this.put(i, chr, fg, mul(dark, shade), z);
+      });
+    }
+
+    flower(cx, cy, R, z, petal, center) {
+      const pc = this.lit(petal), cc = this.lit(center), pd = this.lit(mul(petal, 0.8));
+      const ring = [[0, '>'], [Math.PI / 4, '\\'], [Math.PI / 2, 'v'], [3 * Math.PI / 4, '/'], [Math.PI, '<'], [5 * Math.PI / 4, '\\'], [3 * Math.PI / 2, '^'], [7 * Math.PI / 4, '/']];
+      for (const [a, c] of ring) this.putW(cx + Math.cos(a) * R, cy + Math.sin(a) * R, C(c), pc, pd, z);
+      if (R > 14) for (const [a, c] of ring) this.putW(cx + Math.cos(a + 0.39) * R * 0.55, cy + Math.sin(a + 0.39) * R * 0.55, C(c), mix(pc, [255, 255, 255], 0.3), pc, z);
+      this.putW(cx, cy, C(R > 14 ? '@' : '*'), cc, mul(cc, 0.6), z);
+    }
+
+    plant_lily(p, t, r) {
+      const R = p.size / 2, bob = Math.sin(t * 0.35 + p.seed) * 0.07;
+      const cx = p.x + Math.sin(t * 0.21 + p.seed) * 2, cy = p.y + Math.cos(t * 0.17 + p.seed) * 1.5;
+      this.pad(cx, cy, R, p.rot + bob, 4, [52, 120, 52], true, { water: true });
+      if (p.flower && R > 22) {
+        const cols = [[248, 170, 200], [250, 250, 245], [252, 220, 110], [230, 110, 160]];
+        this.flower(cx + Math.cos(p.rot + 2.6) * R * 0.25, cy + Math.sin(p.rot + 2.6) * R * 0.25, Math.min(R * 0.42, 20), 4, cols[p.seed % 4], [255, 210, 60]);
+      }
+    }
+    plant_lotus(p, t, r) {
+      const R = p.size / 2, sway = Math.sin(t * 0.3 + p.seed) * 0.05;
+      for (let k = 0; k < 3; k++) {
+        const a = p.rot + k * 2.1 + r() * 0.5, d = R * (0.7 + r() * 0.5);
+        this.pad(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d * 0.9, R * (0.55 + r() * 0.25), a + sway, 5, [70, 140, 70], false);
+      }
+      if (p.flower) this.flower(p.x, p.y, Math.min(R * 0.5, 24), 5, [250, 150, 185], [250, 220, 90]);
+      else this.putW(p.x, p.y, C('0'), this.lit([240, 160, 190]), this.lit([90, 50, 60]), 5);
+    }
+    plant_poppy(p, t, r) {
+      for (let k = 0; k < 3; k++) {
+        const a = r() * 6.28, d = r() * p.size * 0.6, R = p.size * (0.22 + r() * 0.15);
+        const x = p.x + Math.cos(a) * d + Math.sin(t * 0.3 + k) * 1.5, y = p.y + Math.sin(a) * d * 0.8;
+        this.pad(x, y, R, a, 4, [60, 130, 60], false, { water: true });
+        if (p.flower || k === 0) this.putW(x, y, C('*'), this.lit([255, 222, 60]), this.lit([180, 140, 30]), 4);
+      }
+    }
+    plant_duckweed(p, t, r) {
+      const n = Math.round((p.size * p.size) / 160), col = this.lit([150, 205, 70]), col2 = this.lit([110, 175, 60]);
+      for (let k = 0; k < n; k++) {
+        const a = r() * 6.28, d = Math.sqrt(r()) * p.size, ph = r() * 100;
+        const x = p.x + Math.cos(a) * d + N.noise1(ph + t * 0.05) * 18, y = p.y + Math.sin(a) * d * 0.75 + N.noise1(ph + 40 + t * 0.04) * 12;
+        const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch));
+        if (i < 0 || this.BANK[i] || this.Z[i] > 4) continue;
+        const ch = r() < 0.2 ? 111 : r() < 0.5 ? 58 : 46;
+        this.put(i, ch, k % 3 ? col : col2, null, 4);
+      }
+    }
+    plant_lettuce(p, t, r) {
+      const n = 7 + Math.floor(r() * 3), R = p.size / 2, base = this.lit([150, 200, 120]);
+      for (let k = 0; k < n; k++) {
+        const a = p.rot + (k / n) * 6.28 + Math.sin(t * 0.4 + k) * 0.03;
+        const x = p.x + Math.cos(a) * R * 0.55, y = p.y + Math.sin(a) * R * 0.55;
+        this.putW(x, y, C(k % 2 ? '{' : '}'), mul(base, 0.9 + r() * 0.2), this.lit([60, 100, 60]), 4);
+        this.putW(p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, C('%'), mul(base, 0.8), this.lit([45, 85, 50]), 4);
+      }
+      this.putW(p.x, p.y, C('@'), this.lit([200, 230, 170]), this.lit([90, 130, 80]), 4);
+    }
+    plant_hyacinth(p, t, r) {
+      const R = p.size / 2;
+      for (let k = 0; k < 6; k++) {
+        const a = p.rot + k * 1.05 + r() * 0.3;
+        this.pad(p.x + Math.cos(a) * R * 0.6, p.y + Math.sin(a) * R * 0.6, R * 0.38, a, 4, [40, 130, 70], false, { water: true });
+      }
+      if (p.flower) {
+        const pc = this.lit([175, 140, 235]);
+        for (let k = 0; k < 6; k++) this.putW(p.x + (r() - 0.5) * R * 0.7, p.y + (r() - 0.5) * R * 0.5, C(k % 2 ? '&' : '*'), pc, this.lit([90, 60, 140]), 5);
+        this.putW(p.x, p.y, C('@'), this.lit([250, 220, 90]), this.lit([110, 70, 160]), 5);
+      }
+    }
+    radial(p, t, r, n, len, col, tip, z, jitter) {
+      for (let k = 0; k < n; k++) {
+        const a = p.rot + (k / n) * 6.28 + (r() - 0.5) * jitter + Math.sin(t * 0.7 + p.seed + k * 0.7) * 0.06;
+        const L = len * (0.6 + r() * 0.5);
+        const c = mul(col, 0.75 + r() * 0.4);
+        this.stroke(p.x, p.y, a, L, z, (k2) => mix(c, mul(c, 0.7), k2), tip, { start: 4 });
+      }
+    }
+    plant_cattail(p, t, r) {
+      this.radial(p, t, r, 12, p.size * 0.65, this.lit([110, 150, 60]), C(','), 5, 0.5);
+      const brown = this.lit([120, 72, 38]);
+      for (let k = 0; k < 4; k++) {
+        const a = r() * 6.28, d = r() * p.size * 0.18 + Math.sin(t * 0.8 + k) * 2;
+        this.putW(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, C(k % 2 ? '0' : 'O'), brown, mul(brown, 0.55), 6);
+      }
+    }
+    plant_reed(p, t, r) {
+      this.radial(p, t, r, 16, p.size * 0.6, this.lit([150, 175, 90]), C("'"), 5, 0.4);
+      this.putW(p.x, p.y, C('#'), this.lit([110, 120, 70]), this.lit([40, 50, 30]), 5);
+    }
+    plant_papyrus(p, t, r) {
+      for (let k = 0; k < 3; k++) {
+        const a = p.rot + k * 2.1, d = p.size * 0.28;
+        const q = { x: p.x + Math.cos(a) * d + Math.sin(t * 0.6 + k) * 3, y: p.y + Math.sin(a) * d * 0.8 + Math.cos(t * 0.5 + k) * 2, rot: a, seed: p.seed + k };
+        this.radial(q, t, r, 14, p.size * 0.28, this.lit([150, 200, 90]), C('.'), 5 + (k & 1), 0.3);
+        this.putW(q.x, q.y, C('*'), this.lit([200, 220, 120]), this.lit([60, 80, 40]), 6);
+      }
+    }
+    plant_iris(p, t, r) {
+      const col = this.lit([70, 140, 90]);
+      for (let k = 0; k < 8; k++) {
+        const a = p.rot + (k < 4 ? 0 : Math.PI) + (r() - 0.5) * 0.9 + Math.sin(t * 0.6 + k) * 0.04;
+        this.stroke(p.x, p.y, a, p.size * (0.5 + r() * 0.4), 5, mul(col, 0.8 + r() * 0.4), C('.'));
+      }
+      if (p.flower) {
+        const fx = p.x + Math.cos(p.rot + 1.57) * 8, fy = p.y + Math.sin(p.rot + 1.57) * 8;
+        this.putW(fx - this.cw, fy, C('}'), this.lit([140, 110, 230]), null, 6);
+        this.putW(fx + this.cw, fy, C('{'), this.lit([140, 110, 230]), null, 6);
+        this.putW(fx, fy, C('V'), this.lit([255, 215, 70]), this.lit([90, 60, 160]), 6);
+      }
+    }
+    plant_horsetail(p, t, r) {
+      const n = Math.round(p.size / 4), dark = this.lit([60, 110, 60]);
+      for (let k = 0; k < n; k++) {
+        const a = r() * 6.28, d = Math.sqrt(r()) * p.size * 0.5;
+        const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.8;
+        this.putW(x, y, C(k % 3 ? '+' : '*'), mul(this.lit([120, 170, 90]), 0.8 + r() * 0.3), mul(dark, 0.6), 5);
+        if (k % 2) this.putW(x + this.cw, y, C('-'), dark, null, 5);
+      }
+    }
+    plant_eelgrass(p, t, r) {
+      const n = 6, col = this.lit([60, 130, 90]);
+      for (let k = 0; k < n; k++) {
+        const bx = p.x + (r() - 0.5) * p.size * 0.4, by = p.y + (r() - 0.5) * p.size * 0.3;
+        const L = p.size * (0.6 + r() * 0.5), steps = Math.ceil(L / 6), base = p.rot + (r() - 0.5) * 0.6;
+        let x = bx, y = by, last = -1;
+        for (let s = 0; s < steps; s++) {
+          const u = s / steps, a = base + Math.sin(t * 0.9 + p.seed + k - u * 4) * 0.5 * u;
+          x += Math.cos(a) * 6; y += Math.sin(a) * 6;
+          const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch));
+          if (i < 0 || i === last || this.BANK[i]) continue;
+          last = i;
+          this.put(i, u > 0.9 ? 39 : dirChar(a + Math.PI / 2) === 124 ? (k % 2 ? 40 : 41) : dirChar(a), mix(col, this.wb(i), 0.35 + u * 0.2), null, 1);
+        }
+      }
+    }
+    plant_hornwort(p, t, r) {
+      const col = this.lit([70, 140, 70]);
+      for (let k = 0; k < 7; k++) {
+        const a = r() * 6.28 + Math.sin(t * 0.5 + k) * 0.08, L = p.size * (0.3 + r() * 0.4);
+        for (let d = 0; d < L; d += 7) {
+          const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
+          const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch));
+          if (i < 0 || this.BANK[i]) continue;
+          this.put(i, (d / 7) % 2 ? 42 : 125, mix(col, this.wb(i), 0.4), null, 1);
+        }
+      }
+    }
+    plant_stone(p, t, r) {
+      const R = p.size / 2, ph = r() * 10, base = this.lit([120, 118, 112]), moss = this.lit([90, 130, 60]);
+      const rad = (a) => R * (0.8 + 0.25 * N.noise1(ph + Math.cos(a) * 1.3 + 2) + 0.12 * N.noise1(ph + a * 2));
+      const inside = (x, y) => { const dx = x - p.x, dy = (y - p.y) * 1.15; return dx * dx + dy * dy < rad(Math.atan2(dy, dx)) ** 2 ? 1 : 0; };
+      this.blob(p.x, p.y, R * 1.3, 5, inside, (i, full, edgeCh, x, y) => {
+        const dx = (x - p.x) / R, dy = (y - p.y) / R, l = clamp(0.75 - dx * 0.25 - dy * 0.35, 0.35, 1.2);
+        const col = mul(base, l);
+        if (!full) { this.put(i, edgeCh, col, null, 5); return; }
+        const h = N.hash2(Math.floor(x), Math.floor(y), p.seed);
+        const ism = N.noise3(x * 0.05, y * 0.05, ph) > 0.2;
+        this.put(i, h < 0.15 ? 46 : h < 0.25 ? 58 : 32, ism ? moss : mul(col, 1.15), mul(col, 0.75), 5);
+      });
+    }
+
+    drawFireflies(t) {
+      const col = this.lit([250, 245, 140]);
+      for (const f of this.fireflies) {
+        const x = f.x + N.noise1(f.k * 13.1 + t * 0.12) * 160, y = f.y + N.noise1(f.k * 7.7 + t * 0.1 + 50) * 110;
+        const b = Math.pow(Math.max(0, Math.sin(t * 1.1 + f.k * 2.17)), 3);
+        if (b < 0.08) continue;
+        const i = this.idx(Math.floor(x / this.cw), Math.floor(y / this.ch)); if (i < 0) continue;
+        this.put(i, b > 0.55 ? 42 : 46, mix(this.wb(i), [250, 250, 160], 0.3 + b * 0.7), null, 8);
+      }
+    }
+
+    labels(geo) {
+      for (const g of geo) {
+        if (g.id !== this.selectedId && g.id !== this.hoverId) continue;
+        const text = ' ' + g.m.name + ' ';
+        const gx = Math.floor(g.Q[0] / this.cw - text.length / 2), gy = Math.floor((g.Q[1] - g.wmax - g.size * 0.15) / this.ch) - 1;
+        for (let k = 0; k < text.length; k++) this.put(this.idx(gx + k, gy), C(text[k]), [255, 250, 230], [20, 28, 36], 10);
+      }
+    }
+
+    blit() {
+      const ctx = this.ctx, cols = this.cols, cwD = this.cwDev, chD = this.chDev, ox = this.oxDev, oy = this.oyDev;
+      const CH = this.CH, FG = this.FG, BG = this.BG, PREV = this.PREV;
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      let lastStyle = -1;
+      const half = chD / 2 + 0.5;
+      for (let i = 0; i < this.n; i++) {
+        const chc = CH[i], key = chc * 1073741824 + FG[i] * 32768 + BG[i];
+        if (PREV[i] === key) continue;
+        PREV[i] = key;
+        const x = ox + (i % cols) * cwD, y = oy + ((i / cols) | 0) * chD;
+        if (lastStyle !== BG[i]) { ctx.fillStyle = colStr(BG[i]); lastStyle = BG[i]; }
+        ctx.fillRect(x, y, cwD, chD);
+        if (chc !== 32) {
+          ctx.fillStyle = colStr(FG[i]); lastStyle = -1;
+          ctx.fillText(String.fromCharCode(chc), x + cwD / 2, y + half);
+        }
+      }
+    }
+
+    pickFish(x, y) {
+      let best = null, bd = Infinity;
+      for (const g of this.lastFish) {
+        for (let i = 0; i < SPINE; i++) {
+          const d = Math.hypot(g.Q[i * 2] - x, g.Q[i * 2 + 1] - y) - g.wmax;
+          if (d < bd) { bd = d; best = g; }
+        }
+      }
+      return best && bd < 18 ? best.id : null;
+    }
+  }
+
+  root.PondRenderer = Renderer;
+  root.PondRenderUtil = { dirChar, EDGE, mix, mul, clamp, C, pack, popcount, NSUB, FULL };
+  root.PondThemes = THEMES;
+})(self);

@@ -1,0 +1,457 @@
+/* Pond simulation. Runs in Electron's main process (shared by every monitor window)
+   or directly in the page for browser / Lively / Wallpaper Engine use. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noise.js'), require('./species.js'), require('./wildlife.js'));
+  else root.PondSim = factory(root.PondNoise, root.PondSpecies, root.PondWildlife);
+})(typeof self !== 'undefined' ? self : this, function (N, S, W) {
+  'use strict';
+
+  const SPINE = 14;
+  const STRIDE = 6 + SPINE * 2; // id, phase, amp, depth, speedNorm, size, pts...
+  const BANK_PX = 46;
+  const MAX_FISH = 90, MAX_PLANTS = 400;
+  const NAMES = ['Mochi', 'Sora', 'Kumo', 'Hana', 'Yuki', 'Taro', 'Momo', 'Kai', 'Nori', 'Ume', 'Riku', 'Suki', 'Tama',
+    'Bubbles', 'Ember', 'Pebble', 'Saffron', 'Biscuit', 'Comet', 'Marble', 'Ripple', 'Koi-chan', 'Basil', 'Juniper', 'Ollie',
+    'Dot', 'Pip', 'Fig', 'Sunny', 'Clementine', 'Ziggy', 'Lotus', 'Miso', 'Tofu', 'Ponzu', 'Wasabi', 'Kiku', 'Ren'];
+
+  const DEFAULT_SETTINGS = {
+    fontSize: 12, fps: 60, theme: 'auto', banks: true, shadows: true, waterActivity: 1, fishSpeed: 1, wakes: true, fireflies: true, ecosystem: true,
+  };
+
+  const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  // 'auto' follows the local clock
+  function resolveTheme(theme, date) {
+    if (theme !== 'auto') return theme;
+    const d = date || new Date(), h = d.getHours() + d.getMinutes() / 60;
+    return h >= 7 && h < 17.5 ? 'day' : (h >= 17.5 && h < 20.5) || (h >= 5 && h < 7) ? 'dusk' : 'night';
+  }
+  const DIRS = []; for (let i = 0; i < 12; i++) DIRS.push([Math.cos((i / 12) * Math.PI * 2), Math.sin((i / 12) * Math.PI * 2)]);
+
+  function createSim(opts) {
+    opts = opts || {};
+    const rng = N.mulberry32((opts.seed || Date.now()) >>> 0);
+    const st = {
+      rects: (opts.rects || [{ x: 0, y: 0, w: 1920, h: 1080 }]).map((r) => ({ ...r })),
+      fish: [], plants: [], food: [], ripples: [],
+      settings: { ...DEFAULT_SETTINGS }, time: 0, version: 1, nextId: 1, pointer: null,
+    };
+    const rand = (a, b) => a + (b - a) * rng();
+
+    function inUnion(x, y) {
+      for (const r of st.rects) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
+      return false;
+    }
+    function bankPx() { return st.settings.banks ? BANK_PX : 0; }
+    function inWater(x, y, m) {
+      return inUnion(x, y) && inUnion(x - m, y) && inUnion(x + m, y) && inUnion(x, y - m) && inUnion(x, y + m) &&
+        inUnion(x - m * 0.7, y - m * 0.7) && inUnion(x + m * 0.7, y - m * 0.7) && inUnion(x - m * 0.7, y + m * 0.7) && inUnion(x + m * 0.7, y + m * 0.7);
+    }
+    function randomWaterPoint(m) {
+      const area = st.rects.reduce((a, r) => a + r.w * r.h, 0);
+      for (let tries = 0; tries < 200; tries++) {
+        let k = rng() * area, r = st.rects[0];
+        for (const rr of st.rects) { k -= rr.w * rr.h; if (k <= 0) { r = rr; break; } }
+        const x = r.x + rng() * r.w, y = r.y + rng() * r.h;
+        if (inWater(x, y, m)) return { x, y };
+      }
+      const r = st.rects[0];
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    }
+
+    // repulsion from the edge of the union of monitor rectangles
+    function edge(x, y, margin, look, hx, hy) {
+      let ex = 0, ey = 0;
+      for (const d of DIRS) {
+        if (!inUnion(x + d[0] * margin, y + d[1] * margin)) { ex -= d[0] * 2.2; ey -= d[1] * 2.2; }
+        else if (!inUnion(x + d[0] * (margin + look), y + d[1] * (margin + look))) {
+          const facing = Math.max(0, d[0] * hx + d[1] * hy);
+          ex -= d[0] * (0.08 + facing * 1.2); ey -= d[1] * (0.08 + facing * 1.2);
+        }
+      }
+      return [ex, ey];
+    }
+    function scale() { return clamp(Math.sqrt(st.rects.reduce((a, r) => a + r.w * r.h, 0) / (1920 * 1080)), 0.6, 2.5); }
+    let wild = null;
+
+    // ---------- fish ----------
+    function makeFish(o) {
+      const spec = S.fishById[o.species] || S.fish[0];
+      const size = clamp(o.size || rand(spec.len[0], spec.len[1]), 30, 400);
+      const p = o.x != null ? { x: o.x, y: o.y } : randomWaterPoint(bankPx() + size * 0.4);
+      const heading = o.heading != null ? o.heading : rand(-Math.PI, Math.PI);
+      const f = {
+        id: o.id || st.nextId++, species: spec.id, size, seed: o.seed != null ? o.seed : Math.floor(rng() * 10000),
+        adult: clamp(o.adult || size, 20, 400), name: o.name || NAMES[Math.floor(rng() * NAMES.length)], speedMul: clamp(o.speedMul || 1, 0.2, 3),
+        x: p.x, y: p.y, heading, v: spec.speed * 0.5, w: 0, phase: rng() * 10, depth: rand(0.2, 0.8), hunger: rand(0.2, 0.6),
+        fleeT: 0, fleeX: 0, fleeY: 0, pts: new Float32Array(SPINE * 2), target: null,
+      };
+      const seg = size / (SPINE - 1);
+      for (let i = 0; i < SPINE; i++) {
+        f.pts[i * 2] = f.x - Math.cos(heading) * seg * i;
+        f.pts[i * 2 + 1] = f.y - Math.sin(heading) * seg * i;
+      }
+      st.nextId = Math.max(st.nextId, f.id + 1);
+      return f;
+    }
+
+    function stepFish(f, dt, t) {
+      const spec = S.fishById[f.species];
+      const sz = f.size;
+      const margin = bankPx() + sz * 0.35;
+      const hx = Math.cos(f.heading), hy = Math.sin(f.heading);
+      let dx = hx, dy = hy;
+
+      // wander: slow, smooth noise-driven turning
+      const wn = N.noise1(f.seed * 0.37 + t * 0.11) * 1.6 + N.noise1(f.seed * 1.7 + t * 0.4) * 0.35;
+      dx += Math.cos(f.heading + wn) * 0.9; dy += Math.sin(f.heading + wn) * 0.9;
+
+      // edges: look ahead and sample the boundary of the union of monitors
+      const look = sz * 0.25 + f.v * 0.6;
+      const [ex, ey] = edge(f.x, f.y, margin, look, hx, hy);
+      dx += ex * 1.6; dy += ey * 1.6;
+      if (!inUnion(f.x, f.y)) { // lost (monitor layout changed)
+        const p = randomWaterPoint(margin); f.x = p.x; f.y = p.y; f.pts.fill(0);
+        for (let i = 0; i < SPINE; i++) { f.pts[i * 2] = f.x; f.pts[i * 2 + 1] = f.y; }
+      }
+
+      // separation & schooling
+      let sx = 0, sy = 0, ax = 0, ay = 0, cx = 0, cy = 0, nc = 0;
+      for (const o of st.fish) {
+        if (o === f) continue;
+        const ox = o.x - f.x, oy = o.y - f.y, d2 = ox * ox + oy * oy;
+        const rad = (sz + o.size) * 0.55;
+        if (d2 < rad * rad && d2 > 0.01) {
+          const d = Math.sqrt(d2), w = (1 - d / rad) * (1 - Math.abs(o.depth - f.depth) * 0.8);
+          sx -= (ox / d) * w; sy -= (oy / d) * w;
+        }
+        if (spec.school > 0 && o.species === f.species && d2 < (sz * 4) ** 2) {
+          ax += Math.cos(o.heading); ay += Math.sin(o.heading); cx += o.x; cy += o.y; nc++;
+        }
+      }
+      dx += sx * 1.8; dy += sy * 1.8;
+      if (nc) {
+        const k = spec.school;
+        const al = Math.hypot(ax, ay) || 1; dx += (ax / al) * k * 0.9; dy += (ay / al) * k * 0.9;
+        const tx = cx / nc - f.x, ty = cy / nc - f.y, tl = Math.hypot(tx, ty) || 1;
+        if (tl > sz * 1.2) { dx += (tx / tl) * k * 0.6; dy += (ty / tl) * k * 0.6; }
+      }
+
+      // obstacles: emergent plants & stones
+      for (const p of st.plants) {
+        const ps = S.plantById[p.type];
+        if (!ps || !ps.solid) continue;
+        const r = p.size * ps.solid + sz * 0.3 + 10;
+        const ox = f.x - p.x, oy = f.y - p.y, d2 = ox * ox + oy * oy, R = r + look;
+        if (d2 < R * R && d2 > 0.01) {
+          const d = Math.sqrt(d2), w = d < r ? 2.5 : (1 - (d - r) / look) * 1.2;
+          dx += (ox / d) * w; dy += (oy / d) * w;
+        }
+      }
+
+      // food
+      let speedBoost = 1, targetDepth = 0.5 + N.noise1(f.seed + t * 0.05) * 0.45;
+      f.target = null;
+      if (st.food.length && f.hunger > 0.15) {
+        let best = null, bd = 900 * 900;
+        for (const fd of st.food) { const d2 = (fd.x - f.x) ** 2 + (fd.y - f.y) ** 2; if (d2 < bd) { bd = d2; best = fd; } }
+        if (best) {
+          const d = Math.sqrt(bd) || 1, w = 2.2 + f.hunger * 2;
+          dx += ((best.x - f.x) / d) * w; dy += ((best.y - f.y) / d) * w;
+          speedBoost = 1.25 + f.hunger * 0.6; targetDepth = 0.02; f.target = best;
+          if (d < sz * 0.12 + 9) {
+            st.food.splice(st.food.indexOf(best), 1);
+            f.hunger = Math.max(0, f.hunger - 0.3);
+            addRipple(best.x, best.y, 0.55, 70);
+          }
+        }
+      }
+      // hunt striders / tadpoles
+      if (!f.target && wild) {
+        const prey = wild.fishPrey(f);
+        if (prey) { const ox = prey.x - f.x, oy = prey.y - f.y, d = Math.hypot(ox, oy) || 1; dx += (ox / d) * 1.4; dy += (oy / d) * 1.4; targetDepth = 0.15; speedBoost = Math.max(speedBoost, 1.2); }
+      }
+      // curiosity: drift toward a resting pointer
+      const ptr = st.pointer;
+      if (ptr && ptr.calm) {
+        const ox = ptr.x - f.x, oy = ptr.y - f.y, d = Math.hypot(ox, oy);
+        if (d < 380 && d > sz * 0.6) { const w = 0.8 * (1 - d / 380) + 0.2; dx += (ox / d) * w; dy += (oy / d) * w; targetDepth = 0.15; }
+      }
+      // flee
+      if (f.fleeT > 0) {
+        f.fleeT -= dt;
+        const ox = f.x - f.fleeX, oy = f.y - f.fleeY, d = Math.hypot(ox, oy) || 1;
+        const w = 4 * Math.min(1, f.fleeT);
+        dx += (ox / d) * w; dy += (oy / d) * w; speedBoost = Math.max(speedBoost, 1 + 2.6 * Math.min(1, f.fleeT * 1.5));
+        targetDepth = 0.85;
+      }
+
+      // smooth angular PD steering
+      const target = Math.atan2(dy, dx);
+      const delta = wrap(target - f.heading);
+      const maxW = spec.turn * (f.fleeT > 0 ? 2.2 : 1) * (100 / Math.max(60, sz)) ** 0.3;
+      f.w += (delta * 3.2 - f.w * 2.6) * dt * (f.fleeT > 0 ? 3 : 1);
+      f.w = clamp(f.w, -maxW, maxW);
+      f.heading = wrap(f.heading + f.w * dt);
+
+      // speed: cruise / glide cycles
+      const cruise = 0.5 + 0.5 * (N.noise1(f.seed * 3.1 + t * 0.17) * 0.5 + 0.5);
+      const base = spec.speed * f.speedMul * st.settings.fishSpeed * (0.7 + 0.3 * sz / spec.len[1]);
+      const tv = base * cruise * speedBoost * (1 - Math.min(0.5, Math.abs(f.w) * 0.15));
+      f.v += (tv - f.v) * Math.min(1, dt * (tv > f.v ? (f.fleeT > 0 ? 6 : 1.6) : 0.7));
+      f.x += Math.cos(f.heading) * f.v * dt;
+      f.y += Math.sin(f.heading) * f.v * dt;
+
+      const sn = f.v / sz;
+      f.phase += dt * Math.PI * 2 * (0.55 + sn * 2.1);
+      f.amp = clamp(0.3 + sn * 1.1 + Math.abs(f.w) * 0.12, 0.25, 1.6);
+      f.depth += (clamp(targetDepth, 0, 1) - f.depth) * dt * (f.fleeT > 0 ? 1.5 : 0.25);
+      f.hunger = Math.min(1, f.hunger + dt / 100);
+      if (st.settings.ecosystem) {
+        if (f.size < f.adult) f.size = Math.min(f.adult, f.size + dt * (f.adult / 900) * (1.2 - f.hunger));
+        if (f.depth < 0.3 && f.hunger > 0.35 && rng() < dt * 0.5 && wild && wild.nibble(f.x, f.y, 2)) f.hunger -= 0.03;
+      }
+
+      if (st.settings.wakes && f.depth < 0.25 && sn > 0.9 && rng() < dt * 4) addRipple(f.x, f.y, 0.25, 60);
+      if (f.depth < 0.08 && rng() < dt * 0.15) addRipple(f.x + hx * sz * 0.05, f.y + hy * sz * 0.05, 0.35, 45);
+
+      // spine: follow-the-leader with bend limit
+      const P = f.pts, seg = sz / (SPINE - 1), maxBend = 0.32;
+      P[0] = f.x; P[1] = f.y;
+      let prevAng = f.heading;
+      for (let i = 1; i < SPINE; i++) {
+        const px = P[(i - 1) * 2], py = P[(i - 1) * 2 + 1];
+        let ang = Math.atan2(py - P[i * 2 + 1], px - P[i * 2]);
+        const db = wrap(ang - prevAng);
+        if (db > maxBend) ang = prevAng + maxBend; else if (db < -maxBend) ang = prevAng - maxBend;
+        P[i * 2] = px - Math.cos(ang) * seg; P[i * 2 + 1] = py - Math.sin(ang) * seg;
+        prevAng = ang;
+      }
+    }
+
+    // ---------- effects ----------
+    function addRipple(x, y, amp, speed) {
+      st.ripples.push({ x, y, t0: st.time, amp, speed: speed || 90 });
+      if (st.ripples.length > 70) st.ripples.shift();
+    }
+
+    // ---------- plants ----------
+    function makePlant(o) {
+      const spec = S.plantById[o.type];
+      if (!spec) return null;
+      return {
+        id: o.id || st.nextId++, type: spec.id, x: o.x, y: o.y,
+        size: clamp(o.size || rand(spec.size[0], spec.size[1]), 10, 300),
+        rot: o.rot != null ? o.rot : rand(0, Math.PI * 2), seed: o.seed != null ? o.seed : Math.floor(rng() * 100000),
+        flower: o.flower != null ? o.flower : rng() < 0.55,
+      };
+    }
+
+    function distToFish(f, x, y) {
+      let best = Infinity;
+      for (let i = 0; i < SPINE; i++) best = Math.min(best, Math.hypot(f.pts[i * 2] - x, f.pts[i * 2 + 1] - y));
+      return best;
+    }
+
+    function changed() { st.version++; }
+
+    function command(c) {
+      if (!c || typeof c !== 'object') return;
+      const num = (v) => typeof v === 'number' && isFinite(v);
+      switch (c.type) {
+        case 'feed':
+          if (!num(c.x) || !num(c.y)) return;
+          for (let i = 0; i < (c.count || 5); i++) {
+            const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * 26;
+            st.food.push({ x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r * 0.8, t0: st.time, vx: rand(-4, 4), vy: rand(-4, 4) });
+          }
+          if (st.food.length > 160) st.food.splice(0, st.food.length - 160);
+          addRipple(c.x, c.y, 0.6, 80);
+          break;
+        case 'touch':
+          if (!num(c.x) || !num(c.y)) return;
+          addRipple(c.x, c.y, c.soft ? 0.45 : 1, c.soft ? 80 : 110);
+          if (!c.soft) wild.scare(c.x, c.y);
+          if (!c.soft) for (const f of st.fish) {
+            const d = distToFish(f, c.x, c.y);
+            if (d < 260) { f.fleeT = 0.6 + (1 - d / 260) * 0.9; f.fleeX = c.x; f.fleeY = c.y; }
+          }
+          break;
+        case 'pointer':
+          st.pointer = num(c.x) && num(c.y) ? { x: c.x, y: c.y, calm: !!c.calm } : null;
+          break;
+        case 'plant': {
+          if (!num(c.x) || !num(c.y) || st.plants.length >= MAX_PLANTS) return;
+          const p = makePlant({ type: c.species, x: c.x, y: c.y, size: c.size });
+          if (p) { st.plants.push(p); addRipple(c.x, c.y, 0.4, 70); changed(); }
+          break;
+        }
+        case 'remove': {
+          if (!num(c.x) || !num(c.y)) return;
+          let bestP = null, bp = Infinity;
+          for (const p of st.plants) {
+            const d = Math.hypot(p.x - c.x, p.y - c.y) - p.size * 0.5;
+            if (d < bp) { bp = d; bestP = p; }
+          }
+          let bestF = null, bf = Infinity;
+          if (c.fish !== false) for (const f of st.fish) { const d = distToFish(f, c.x, c.y) - f.size * 0.12; if (d < bf) { bf = d; bestF = f; } }
+          const nc = wild.nearest(c.x, c.y);
+          if (nc && nc.d < 14 && nc.d <= bf && nc.d <= bp) { wild.command({ type: 'removeCritter', id: nc.c.id }); break; }
+          if (bestF && bf < 14 && bf <= bp) { st.fish.splice(st.fish.indexOf(bestF), 1); addRipple(bestF.x, bestF.y, 0.7, 90); changed(); }
+          else if (bestP && bp < 14) { st.plants.splice(st.plants.indexOf(bestP), 1); addRipple(bestP.x, bestP.y, 0.5, 80); changed(); }
+          break;
+        }
+        case 'addFish': {
+          if (st.fish.length >= MAX_FISH || !S.fishById[c.species]) return;
+          const f = makeFish({ species: c.species, x: num(c.x) ? c.x : undefined, y: num(c.y) ? c.y : undefined, size: c.size, name: c.name });
+          f.depth = 0.05; f.fleeT = 0.8; f.fleeX = f.x - Math.cos(f.heading) * 50; f.fleeY = f.y - Math.sin(f.heading) * 50;
+          st.fish.push(f); addRipple(f.x, f.y, 0.8, 90); changed();
+          break;
+        }
+        case 'removeFish': {
+          const i = st.fish.findIndex((f) => f.id === c.id);
+          if (i >= 0) { addRipple(st.fish[i].x, st.fish[i].y, 0.7, 90); st.fish.splice(i, 1); changed(); }
+          break;
+        }
+        case 'updateFish': {
+          const f = st.fish.find((f) => f.id === c.id);
+          if (!f || !c.patch) return;
+          if (typeof c.patch.name === 'string') f.name = c.patch.name.slice(0, 24);
+          if (num(c.patch.size)) f.size = clamp(c.patch.size, 30, 400);
+          if (num(c.patch.speedMul)) f.speedMul = clamp(c.patch.speedMul, 0.2, 3);
+          if (typeof c.patch.species === 'string' && S.fishById[c.patch.species]) f.species = c.patch.species;
+          changed();
+          break;
+        }
+        case 'settings':
+          if (c.patch && typeof c.patch === 'object') {
+            for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in c.patch && typeof c.patch[k] === typeof DEFAULT_SETTINGS[k]) st.settings[k] = c.patch[k];
+            changed();
+          }
+          break;
+        case 'addCritter': case 'removeCritter': case 'updateCritter': wild.command(c); break;
+        case 'clearPlants': st.plants = []; changed(); break;
+        case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; changed(); break;
+        case 'reset': st.fish = []; st.plants = []; st.food = []; populateDefault(); wild.load([]); wild.populate(); changed(); break;
+      }
+    }
+
+    function populateDefault() {
+      const fishPlan = [['kohaku', 2], ['sanke', 1], ['showa', 1], ['tancho', 1], ['ogon', 1], ['asagi', 1], ['chagoi', 1], ['goldfish', 3], ['comet', 1], ['shubunkin', 2], ['orfe', 6]];
+      const area = st.rects.reduce((a, r) => a + r.w * r.h, 0) / (1920 * 1080);
+      const scale = clamp(Math.sqrt(area), 0.6, 2.5);
+      for (const [sp, n] of fishPlan) for (let i = 0; i < Math.round(n * scale); i++) st.fish.push(makeFish({ species: sp }));
+      const plantPlan = [['lily', 9], ['lotus', 2], ['duckweed', 4], ['lettuce', 3], ['hyacinth', 2], ['cattail', 3], ['reed', 3], ['iris', 2], ['papyrus', 1], ['horsetail', 2], ['eelgrass', 4], ['hornwort', 3], ['stone', 3], ['poppy', 3]];
+      for (const [type, n] of plantPlan) for (let i = 0; i < Math.round(n * scale); i++) {
+        const spec = S.plantById[type];
+        const edge = spec.kind === 'emergent' || type === 'stone';
+        let p = randomWaterPoint(bankPx() + 20);
+        if (edge) { // marginal plants hug the banks
+          for (let k = 0; k < 30; k++) { const q = randomWaterPoint(bankPx() + 10); if (!inWater(q.x, q.y, bankPx() + 140)) { p = q; break; } }
+        }
+        const pl = makePlant({ type, x: p.x, y: p.y });
+        if (type === 'lily') { // lilies come in clusters
+          for (let k = 0; k < 2; k++) {
+            const q = { x: p.x + rand(-90, 90), y: p.y + rand(-60, 60) };
+            if (inWater(q.x, q.y, bankPx())) st.plants.push(makePlant({ type, x: q.x, y: q.y }));
+          }
+        }
+        st.plants.push(pl);
+      }
+    }
+
+    function step(dt) {
+      dt = Math.min(dt, 0.05);
+      st.time += dt;
+      const t = st.time;
+      for (const f of st.fish) stepFish(f, dt, t);
+      if (st.settings.ecosystem && st.fish.length < Math.round(30 * scale())) {
+        for (const f of st.fish) {
+          if (f.size >= f.adult * 0.95 && f.hunger < 0.25 && rng() < dt / 450) {
+            const spec = S.fishById[f.species];
+            const fry = makeFish({ species: f.species, x: f.x - Math.cos(f.heading) * f.size * 0.5, y: f.y - Math.sin(f.heading) * f.size * 0.5, size: Math.max(22, spec.len[0] * 0.18), adult: rand(spec.len[0], spec.len[1]), heading: f.heading });
+            if (inUnion(fry.x, fry.y)) { st.fish.push(fry); addRipple(fry.x, fry.y, 0.3, 50); changed(); }
+            break;
+          }
+        }
+      }
+      wild.step(dt, t);
+      for (let i = st.food.length - 1; i >= 0; i--) {
+        const fd = st.food[i];
+        fd.x += fd.vx * dt; fd.y += fd.vy * dt; fd.vx *= 0.995; fd.vy *= 0.995;
+        if (t - fd.t0 > 50 || !inUnion(fd.x, fd.y)) st.food.splice(i, 1);
+      }
+      while (st.ripples.length && t - st.ripples[0].t0 > 5) st.ripples.shift();
+    }
+
+    function snapshot() {
+      const fish = new Float32Array(st.fish.length * STRIDE);
+      st.fish.forEach((f, i) => {
+        const o = i * STRIDE;
+        fish[o] = f.id; fish[o + 1] = f.phase; fish[o + 2] = f.amp || 0.4; fish[o + 3] = f.depth; fish[o + 4] = f.v / f.size; fish[o + 5] = f.size;
+        fish.set(f.pts, o + 6);
+      });
+      const food = new Float32Array(st.food.length * 3);
+      st.food.forEach((fd, i) => { food[i * 3] = fd.x; food[i * 3 + 1] = fd.y; food[i * 3 + 2] = st.time - fd.t0; });
+      const rip = new Float32Array(st.ripples.length * 4);
+      st.ripples.forEach((r, i) => { rip[i * 4] = r.x; rip[i * 4 + 1] = r.y; rip[i * 4 + 2] = r.t0; rip[i * 4 + 3] = r.amp + Math.floor(r.speed) * 4; });
+      return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot() };
+    }
+
+    function worldInfo() {
+      return {
+        version: st.version, rects: st.rects.map((r) => ({ ...r })), settings: { ...st.settings },
+        plants: st.plants.map((p) => ({ ...p })),
+        fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, seed: f.seed, name: f.name, speedMul: f.speedMul })),
+        critters: wild.meta(),
+      };
+    }
+
+    function serialize() {
+      return {
+        v: 1, settings: { ...st.settings },
+        fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, adult: f.adult, seed: f.seed, name: f.name, speedMul: f.speedMul, x: f.x, y: f.y, heading: f.heading })),
+        critters: wild.serialize(),
+        plants: st.plants.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, size: p.size, rot: p.rot, seed: p.seed, flower: p.flower })),
+      };
+    }
+
+    function load(data) {
+      try {
+        if (!data || data.v !== 1) return false;
+        if (data.settings) command({ type: 'settings', patch: data.settings });
+        st.fish = []; st.plants = [];
+        for (const f of data.fish || []) if (S.fishById[f.species] && st.fish.length < MAX_FISH) {
+          const ok = typeof f.x === 'number' && inWater(f.x, f.y, bankPx());
+          st.fish.push(makeFish({ ...f, x: ok ? f.x : undefined, y: ok ? f.y : undefined }));
+        }
+        for (const p of data.plants || []) if (inUnion(p.x, p.y) && st.plants.length < MAX_PLANTS) { const pl = makePlant(p); if (pl) st.plants.push(pl); }
+        if (Array.isArray(data.critters)) wild.load(data.critters); else wild.populate(); // older saves gain wildlife
+        for (const o of [...st.fish, ...st.plants, ...st.critters]) st.nextId = Math.max(st.nextId, o.id + 1);
+        changed();
+        return true;
+      } catch (e) { return false; }
+    }
+
+    function setRects(rects) {
+      if (!rects || !rects.length) return;
+      st.rects = rects.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+      st.plants = st.plants.filter((p) => inUnion(p.x, p.y));
+      changed();
+    }
+
+    function addPlant(o) { const p = makePlant(o); if (p) st.plants.push(p); return p; }
+    wild = W.create({
+      st, rng, rand, inUnion, inWater, randomWaterPoint, addRipple, bankPx, changed, edge, scale, addPlant,
+      randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
+    });
+    if (opts.state && load(opts.state)) { /* restored */ } else { populateDefault(); wild.populate(); }
+
+    return {
+      step, snapshot, worldInfo, serialize, command, setRects,
+      get version() { return st.version; }, get _state() { return st; }, get time() { return st.time; }, get settings() { return st.settings; },
+    };
+  }
+
+  return { createSim, resolveTheme, SPINE, STRIDE, BANK_PX, DEFAULT_SETTINGS, CSTRIDE: W.CSTRIDE };
+});

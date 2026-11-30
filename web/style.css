@@ -1,0 +1,27 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #03141c; color: #cfe; user-select: none; }
+canvas { display: block; position: absolute; left: 0; top: 0; }
+#ui { position: fixed; inset: 0; pointer-events: none; font: 13px/1.35 "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace; transition: opacity .4s; }
+#ui.hidden { opacity: 0; }
+#ui.hidden * { pointer-events: none !important; }
+.box { pointer-events: auto; background: rgba(4, 18, 24, .88); border: 1px solid #3a7a78; box-shadow: 0 0 0 3px rgba(4,18,24,.6); color: #cfe; }
+.hidden { display: none !important; }
+#toolbar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px 6px; white-space: nowrap; max-width: calc(100vw - 32px); width: max-content; }
+#toolbar .sep { color: #3a7a78; padding: 4px 2px; }
+button { font: inherit; color: #9dd; background: transparent; border: 0; padding: 4px 7px; cursor: pointer; }
+button:hover { color: #fff; background: rgba(80, 160, 160, .18); }
+button.active { color: #04161c; background: #8fd3c4; }
+#panel { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); padding: 10px 12px; max-width: min(760px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
+#panel h3 { margin: 0 0 8px; font-size: 13px; color: #8fd3c4; font-weight: normal; }
+#panel h3::before { content: "== "; color: #3a7a78; } #panel h3::after { content: " =="; color: #3a7a78; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px; }
+.grid button { text-align: left; }
+.grid button .ic { color: #9e9; display: inline-block; width: 4ch; }
+.row { display: flex; align-items: center; gap: 10px; margin: 5px 0; }
+.row label { width: 15ch; color: #8bb; }
+.row input[type=range] { width: 180px; accent-color: #8fd3c4; }
+.row select, .row input[type=text] { font: inherit; background: #021015; color: #cfe; border: 1px solid #3a7a78; padding: 2px 4px; }
+.row .val { width: 6ch; color: #cfe; }
+.muted { color: #6a9; }
+kbd { color: #fff; }
+#status { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); color: #cfe; background: rgba(4,18,24,.75); padding: 2px 8px; opacity: 0; transition: opacity .3s; }
+#status.show { opacity: 1; }

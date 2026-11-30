@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII Garden</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="pond"></canvas>
+<div id="ui" class="hidden">
+  <div id="panel" class="box hidden"></div>
+  <div id="toolbar" class="box">
+    <button data-tool="feed" title="Feed (1) - click or drag to scatter food">[1] Feed</button>
+    <button data-tool="touch" title="Touch (2) - tap to startle, drag to make ripples">[2] Touch</button>
+    <button data-tool="plant" title="Plant (3) - pick a plant, click or drag to place">[3] Plant</button>
+    <button data-tool="fish" title="Fish (4) - pick a species, click to release">[4] Fish</button>
+    <button data-tool="wild" title="Wildlife (5) - turtles, frogs, insects...">[5] Wildlife</button>
+    <button data-tool="select" title="Inspect (6) - click a fish or animal to inspect / edit">[6] Inspect</button>
+    <button data-tool="remove" title="Remove (7) - click a plant, fish or animal to remove">[7] Remove</button>
+    <span class="sep">|</span>
+    <button data-panel="settings" title="Settings">[S]ettings</button>
+    <button data-panel="help" title="Help">[?]</button>
+    <button id="done" class="hidden" title="Return to wallpaper (Esc)">[Esc] Done</button>
+  </div>
+  <div id="status"></div>
+</div>
+<script src="js/noise.js"></script>
+<script src="js/species.js"></script>
+<script src="js/wildlife.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/render.js"></script>
+<script src="js/wildlife-render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
