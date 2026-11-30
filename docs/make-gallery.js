@@ -1,20 +1,24 @@
-/* Regenerates docs/gallery/*.png (one image per fish, plant and animal).
+/* Regenerates docs/gallery/{ascii,pixel}/*.png (one image per fish, plant and animal, in both render styles).
    Usage: node docs/make-gallery.js   (needs Playwright + Chromium) */
 const path = require('path');
 const { chromium } = require('playwright');
-const OUT = path.join(__dirname, 'gallery');
+const ROOT = path.join(__dirname, 'gallery');
+let OUT = ROOT;
 const PAGE = 'file://' + path.join(__dirname, '..', 'web', 'index.html');
 const S = require('../web/js/species.js');
 
 (async () => {
   const browser = await chromium.launch();
+  for (const mode of ['ascii', 'pixel']) {
+  OUT = path.join(ROOT, mode); require('fs').mkdirSync(OUT, { recursive: true });
   const p = await browser.newPage({ viewport: { width: 900, height: 520 }, deviceScaleFactor: 2 });
   await p.goto(PAGE); await p.evaluate(() => localStorage.clear()); await p.reload();
+  await p.evaluate((m) => { window.__mode = m; }, mode);
   await p.waitForTimeout(800);
   await p.evaluate(() => {
     document.getElementById('ui').style.display = 'none';
     window.__pond.realTick = window.__pond.sim.tick;
-    window.__pond.sim.command({ type: 'settings', patch: { theme: 'day', ecosystem: false, fireflies: false, waterActivity: 0.6, fontSize: 12 } });
+    window.__pond.sim.command({ type: 'settings', patch: { theme: 'day', ecosystem: false, fireflies: false, waterActivity: 0.6, fontSize: 12, renderMode: window.__mode, pixelSize: 4 } });
     window.__pond.sim.command({ type: 'terrainPreset', size: 'full' }); window.__pond.sim._state.terrain.streams = []; window.__pond.sim._state.terrain.rock.fill(0); window.__pond.sim._state.terrain.recomputeFlow(); window.__pond.sim._state.terrain.version++;
   });
   const CX = 450, CY = 260;
@@ -29,6 +33,7 @@ const S = require('../web/js/species.js');
     await p.evaluate(() => { window.__pond.sim.tick = () => {}; });
     await p.waitForTimeout(250);
     const c = centre ? await p.evaluate(centre) : [CX, CY];
+    if (mode === 'pixel' && !name.startsWith('plant-')) { w = Math.round(w * 0.7); h = Math.round(h * 0.7); } // creatures render at 65% in pixel art
     const clip = { x: Math.max(0, Math.min(900 - w, c[0] - w / 2)), y: Math.max(0, Math.min(520 - h, c[1] - h / 2)), width: w, height: h };
     await p.screenshot({ path: path.join(OUT, name + '.png'), clip });
     console.log('ok', name);
@@ -66,5 +71,6 @@ const S = require('../web/js/species.js');
     spawn: [`s.command({ type: 'addCritter', species: 'spawn', x: CX, y: CY });`, 120, 80],
   };
   for (const c of S.critters) await shot('wild-' + c.id, crit[c.id][0], crit[c.id][1], crit[c.id][2]);
+  }
   await browser.close();
 })();

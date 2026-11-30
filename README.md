@@ -1,38 +1,30 @@
 # ASCII Garden
 
-A top-down koi pond and water garden, drawn entirely in ASCII, that runs as a live desktop
+A top-down koi pond and water garden, drawn in ASCII or pixel art, that runs as a live desktop
 wallpaper across all of your monitors. Plant a garden, stock it with fish and wildlife, and
 watch it live on its own.
 
 > **Heads up:** this project is heavily vibe coded. Most of the code was written with AI
 > assistance (Claude and Gemini models).
 
-<p align="center">
-  <img src="docs/pond.gif" alt="Animated ASCII koi pond" width="720">
-</p>
+Two render styles, switchable any time in settings:
 
-| Day | Night |
-|---|---|
-| ![Day](docs/day.png) | ![Night](docs/night.png) |
-
-![Streams and rocks](docs/streams.png)
+| ASCII | Pixel art |
+|:-:|:-:|
+| <img src="docs/pond.gif" alt="Animated ASCII pond" width="420"> | <img src="docs/pond-pixel.gif" alt="Animated pixel-art pond" width="420"> |
+| ![Day, ASCII](docs/day.png) | ![Day, pixel art](docs/day-pixel.png) |
+| ![Night, ASCII](docs/night.png) | ![Night, pixel art](docs/night-pixel.png) |
+| ![Streams and rocks, ASCII](docs/streams.png) | ![Streams and rocks, pixel art](docs/streams-pixel.png) |
 
 ![Multi-monitor](docs/multi-monitor.png)
 
 ![Interact mode](docs/interact.png)
 
-**[Species gallery](docs/GALLERY.md)**: every fish, animal and plant.
-
-**Two render styles**, switchable any time in settings:
-
-| ASCII | Pixel art |
-|---|---|
-| ![ASCII](docs/day.png) | ![Pixel art](docs/pixel-art.png) |
+**[Species gallery](docs/GALLERY.md)**: every fish, animal and plant in both styles.
 
 ## Features
 
 - **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size)
-
 - **Live wallpaper** on Windows, macOS and Linux, plus a web version for Lively Wallpaper and Wallpaper Engine
 - **Multi-monitor:** one continuous pond; fish and animals swim from screen to screen
 - **Smooth animation:** fish bend as they turn, with swaying tails, flapping fins and shadows
