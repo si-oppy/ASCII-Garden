@@ -374,7 +374,12 @@
       for (const o of st.critters) if (o.code === 7 && o !== c && Math.abs(o.x - c.x) < 120 && Math.abs(o.y - c.y) < 120) { cx += o.x; cy += o.y; n++; }
       if (n) { const ox = cx / n - c.x, oy = cy / n - c.y, d = Math.hypot(ox, oy) || 1; if (d > 25) { dx += (ox / d) * 0.6; dy += (oy / d) * 0.6; } }
       const f = fishNear(c.x, c.y, 70, 1.1);
-      if (f) { dx += (c.x - f.x) * 0.05; dy += (c.y - f.y) * 0.05; c.speed = Math.max(c.speed, 55); }
+      if (f) { dx += (c.x - f.x) * 0.05; dy += (c.y - f.y) * 0.05; c.speed = Math.max(c.speed, 55); if (!c.hideId) seekHide(c); }
+      if (c.hideId) { // sheltering in weed, roots or under a pad
+        const cv = plants.get(c.hideId); c.hideT -= dt;
+        if (!cv || c.hideT <= 0) c.hideId = null;
+        else { const ox = cv.x + ((c.seed % 40) - 20) * cv.size / 120 - c.x, oy = cv.y + ((c.seed % 31) - 15) * cv.size / 120 - c.y, d = Math.hypot(ox, oy) || 1; dx += (ox / d) * 2; dy += (oy / d) * 2; if (d < 12) c.speed *= 0.9; }
+      }
       const e = ctx.edge(c.x, c.y, ctx.bankPx() + 10, 30, dx, dy); dx += e[0] * 2; dy += e[1] * 2;
       steer(c, dx, dy, dt, 5, 3, 4);
       c.speed *= Math.exp(-dt * 1.2);
@@ -410,7 +415,11 @@
       } else if (!night) {
         let cv = null, cd = 420;
         for (const p of st.plants) if (COVER[p.type]) { const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < cd) { cd = d; cv = p; } }
-        if (cv) { const a = (c.seed % 628) / 100, r = cv.size * 0.35; tx = cv.x + Math.cos(a) * r; ty = cv.y + Math.sin(a) * r; if (Math.hypot(tx - c.x, ty - c.y) < 10) want = 0; }
+        if (cv) { // tuck right under it, so the cover hides you
+          const a = (c.seed % 628) / 100, log = cv.type === 'fallentree' || cv.type === 'limb', along = log ? cv.size * (((c.seed % 89) / 89) - 0.5) * 0.6 : 0, r = log ? 2 : cv.size * 0.12;
+          tx = cv.x + Math.cos(cv.rot || 0) * along + Math.cos(a) * r; ty = cv.y + Math.sin(cv.rot || 0) * along + Math.sin(a) * r;
+          if (Math.hypot(tx - c.x, ty - c.y) < 8) { want = 0; c.hide = cv.id; } else c.hide = null;
+        }
       }
       if (tx == null) { // forage in the sludge
         c.heading = wrap(c.heading + N.noise1(c.seed + st.time * 0.2) * 1.5 * dt);
@@ -420,6 +429,24 @@
       const nx = c.x + Math.cos(c.heading) * c.speed * dt, ny = c.y + Math.sin(c.heading) * c.speed * dt;
       if (ctx.inWater(nx, ny, 4, 0.05)) { c.x = nx; c.y = ny; } else c.heading = wrap(c.heading + 1.5);
       relocateIfLost(c);
+    }
+    const HIDE_IN = { brush: 1, roots: 1, lily: 1, lotus: 1, eelgrass: 1, hornwort: 1, reed: 1, cattail: 1, fallentree: 1, limb: 1, hyacinth: 1, lettuce: 1 };
+    function seekHide(c) {
+      let best = null, bd = 220;
+      for (const p of st.plants) if (HIDE_IN[p.type]) { const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < bd) { bd = d; best = p; } }
+      if (best) { c.hideId = best.id; c.hideT = 10 + rng() * 15; }
+    }
+    // cover at (x,y) was lifted or shaken: everything sheltering there bolts
+    function flush(x, y, R, coverId) {
+      for (const c of st.critters) {
+        if (c.dead) continue;
+        const d = Math.hypot(c.x - x, c.y - y);
+        if (c.code === 9 && (c.hide === coverId || d < R)) { c.hide = null; c.heading = Math.atan2(y - c.y, x - c.x); c.fleeT = 0.5 + rng() * 0.3; } // tail-flip away from the disturbance
+        else if (c.code === 7 && (c.hideId === coverId || d < R)) { c.hideId = null; c.heading = Math.atan2(c.y - y, c.x - x) + rand(-0.6, 0.6); c.speed = rand(60, 95); c.timer = rand(0.6, 1.4); }
+        else if (c.code === 2 && c.perch && c.perch.id === coverId) leavePerch(c, x, y);
+        else if (c.code === 1 && c.state === 2 && c.target && c.target.pid === coverId) { c.state = 0; c.timer = rand(60, 160); c.target = null; c.fleeT = 1.2; c.fx = x; c.fy = y; ctx.addRipple(c.x, c.y, 0.9, 85, true); }
+        else if ((c.code === 3 || c.code === 4) && d < R) { c.fleeT = 1; c.timer = 0; c.heading = Math.atan2(c.y - y, c.x - x); }
+      }
     }
     function stepSpawn(c, dt) {
       c.age += dt; c.a = clamp(c.age / 80, 0, 1);
@@ -632,7 +659,7 @@
       addGroup('tadpole', ctx.randomWaterPoint(ctx.bankPx() + 60), 5);
     }
 
-    return { step, scare, command, nearest, snapshot, meta, serialize, load, populate, nibble, fishPrey, get list() { return st.critters; } };
+    return { step, scare, flush, command, nearest, snapshot, meta, serialize, load, populate, nibble, fishPrey, get list() { return st.critters; } };
   }
 
   return { create, CSTRIDE };

@@ -233,14 +233,19 @@
         panel.appendChild(check('Fireflies', s.fireflies, (v) => set({ fireflies: v })));
         const acts = document.createElement('div'); acts.className = 'row';
         acts.appendChild(btn('[Setup guide]', () => o.cmd({ type: 'tutorial', action: 'start' })));
-        acts.appendChild(btn('[New neglected pond]', () => { if (confirm('Start over with a run-down pond and the setup guide?')) o.cmd({ type: 'reset', scenario: 'neglected' }); }));
-        acts.appendChild(btn('[New established pond]', () => { if (confirm('Start over with a healthy, fully stocked pond?')) o.cmd({ type: 'reset', scenario: 'established' }); }));
+        panel.appendChild(acts);
+        const acts2 = document.createElement('div'); acts2.className = 'row'; acts2.insertAdjacentHTML('beforeend', '<label>Start over</label>');
+        const hsel = document.createElement('select'); hsel.innerHTML = '<option value="pond">pond</option><option value="stream">stream</option><option value="mixed">pond + creek</option>';
+        acts2.appendChild(hsel);
+        acts2.appendChild(btn('[Neglected]', () => { if (confirm('Start over with a run-down ' + hsel.value + ' and the setup guide?')) o.cmd({ type: 'reset', scenario: 'neglected', habitat: hsel.value }); }));
+        acts2.appendChild(btn('[Established]', () => { if (confirm('Start over with a healthy, stocked ' + hsel.value + '?')) o.cmd({ type: 'reset', scenario: 'established', habitat: hsel.value }); }));
+        panel.appendChild(acts2);
         panel.appendChild(acts);
       } else if (panelName === 'help') {
         h.textContent = 'ASCII Garden';
         panel.insertAdjacentHTML('beforeend', `<div>
           <div><kbd>${kp('feed')}</kbd> Feed - click/drag to sprinkle food; hungry fish come to the surface.</div>
-          <div><kbd>${kp('touch')}</kbd> Touch - tap to startle fish, drag to draw ripples.</div>
+          <div><kbd>${kp('touch')}</kbd> Touch - tap the water to startle fish, drag to draw ripples. Drag a stone, boulder, flagstone or limb to move it (see what was hiding under it); drag on brush, roots, a fallen tree, weeds or lily pads to jiggle them and flush out hiding fish and tadpoles.</div>
           <div><kbd>${kp('plant')}</kbd> Plant - choose a species, click/drag to plant. Marginal plants hug the banks.</div>
           <div><kbd>${kp('fish')}</kbd> Fish - choose a variety and click to release it.</div>
           <div><kbd>${kp('wild')}</kbd> Wildlife - release turtles, frogs, water striders, whirligigs, dragonflies, snails, tadpoles.</div>
@@ -265,13 +270,13 @@
 
     // pointer interaction on the pond
     const world = (e) => ({ x: r.view.x + e.clientX, y: r.view.y + e.clientY });
-    let stroke = null;
+    let stroke = null, ptrSpeed = 0;
     let down = false, lastAct = 0, lastPos = null, ptrTimer = 0, calmSince = 0, lastPtr = { x: 0, y: 0 };
     function act(p, first) {
       const now = performance.now();
       const tool = state.tool;
       if (tool === 'feed') { if (first || now - lastAct > 160) { o.cmd({ type: 'feed', x: p.x, y: p.y, count: first ? 6 : 2 }); lastAct = now; } }
-      else if (tool === 'touch') { if (first) o.cmd({ type: 'touch', x: p.x, y: p.y }); else if (now - lastAct > 70) o.cmd({ type: 'touch', x: p.x, y: p.y, soft: true }); lastAct = now; }
+      else if (tool === 'touch') { if (first) { o.cmd({ type: 'touch', x: p.x, y: p.y }); lastAct = now; } else if (now - lastAct > 40) { o.cmd({ type: 'touchMove', x: p.x, y: p.y }); lastAct = now; } }
       else if (tool === 'plant') {
         const sp = S.plantById[state.plant], gap = sp.size[0] * 0.8;
         if (first || !lastPos || Math.hypot(p.x - lastPos.x, p.y - lastPos.y) > gap) { o.cmd({ type: 'plant', species: state.plant, x: p.x, y: p.y }); lastPos = p; }
@@ -309,6 +314,7 @@
       down = true; lastPos = null; o.canvas.setPointerCapture(e.pointerId); act(world(e), true);
     });
     o.canvas.addEventListener('pointerup', () => {
+      if (down && state.tool === 'touch') o.cmd({ type: 'touchEnd' });
       down = false;
       if (stroke && stroke.length >= 4) o.cmd({ type: 'stream', pts: stroke, w: Math.max(16, state.brushSize * 0.45) });
       stroke = null; r.streamPreview = null;
@@ -316,7 +322,9 @@
     o.canvas.addEventListener('pointermove', (e) => {
       const p = world(e);
       if (Math.hypot(p.x - lastPtr.x, p.y - lastPtr.y) > 4) calmSince = performance.now();
-      lastPtr = p;
+      const nowT = performance.now(), dtp = Math.max(1, nowT - (lastPtr.t || nowT - 16));
+      ptrSpeed = Math.max(ptrSpeed, (Math.hypot(p.x - lastPtr.x, p.y - lastPtr.y) / dtp) * 1000);
+      lastPtr = { x: p.x, y: p.y, t: nowT };
       r.cursor = p;
       if (o.interactive()) {
         r.ghost = state.tool === 'plant' ? { type: state.plant, x: p.x, y: p.y, size: S.plantById[state.plant].size[1] * 0.8 } : null;
@@ -329,7 +337,8 @@
     o.canvas.addEventListener('pointerleave', () => { r.ghost = null; r.hoverId = null; r.cursor = null; o.cmd({ type: 'pointer' }); });
     ptrTimer = setInterval(() => {
       if (!r.cursor || !o.interactive()) return;
-      o.cmd({ type: 'pointer', x: r.cursor.x, y: r.cursor.y, calm: performance.now() - calmSince > 500 && !down });
+      o.cmd({ type: 'pointer', x: r.cursor.x, y: r.cursor.y, calm: performance.now() - calmSince > 500 && !down, speed: ptrSpeed });
+      ptrSpeed = 0;
     }, 120);
     void ptrTimer;
 
@@ -388,7 +397,7 @@
     const tut = document.getElementById('tutorial');
     let tutKey = '';
     function renderTutorial() {
-      const ti = r.tutorial, show = ti && ti.step >= 0 && ti.step < ti.total && o.interactive();
+      const ti = r.tutorial, show = ti && ti.step >= 0 && ti.step < ti.total && o.interactive() && !(r.world && r.world.firstRun);
       document.querySelectorAll('#toolbar .pulse').forEach((b) => b.classList.remove('pulse'));
       if (!show) { tut.classList.add('hidden'); tutKey = ''; return; }
       if (!ti.dismissed && ti.tool) { const b = document.querySelector(ti.tool === 'water' ? '#toolbar [data-panel="water"]' : `#toolbar [data-tool="${ti.tool}"]`); if (b) b.classList.add('pulse'); }
@@ -401,12 +410,27 @@
       if (ti.id === 'done') bt.appendChild(btn('[Finish]', () => o.cmd({ type: 'tutorial', action: 'finish' })));
       else { bt.appendChild(btn('[Hide]', () => o.cmd({ type: 'tutorial', action: 'hide' }))); bt.appendChild(btn('[Skip guide]', () => { if (confirm('Skip the setup guide? You can restart it from settings.')) o.cmd({ type: 'tutorial', action: 'skip' }); })); }
     }
+    const chooser = document.getElementById('chooser');
+    function renderChooser() {
+      const show = !!(r.world && r.world.firstRun) && o.interactive();
+      if (!show) { if (!chooser.classList.contains('hidden')) chooser.classList.add('hidden'); return; }
+      if (!chooser.classList.contains('hidden')) return;
+      chooser.classList.remove('hidden');
+      chooser.innerHTML = `<div class="t-title">Welcome to ASCII Garden</div><div>What would you like to look after? It starts out neglected, and a guide will walk you through bringing it back to life.</div>`;
+      for (const [h, name, desc] of [['pond', 'A pond', 'Still water: lilies, koi and goldfish, frogs and turtles. Oxygen and algae are the big challenges.'],
+        ['stream', 'A stream', 'Flowing water across your screens: riffles and pools, trout, dace and chub, crawfish under the stones. Cool and well oxygenated, but wood and silt build up.'],
+        ['mixed', 'No preference', 'A pond with a creek running through it: a bit of both, leaning towards a pond.']]) {
+        const b = document.createElement('button'); b.className = 'choice'; b.innerHTML = `<b>[ ${name} ]</b><br><span class="muted">${desc}</span>`;
+        b.onclick = () => { o.cmd({ type: 'chooseHabitat', habitat: h }); chooser.classList.add('hidden'); };
+        chooser.appendChild(b);
+      }
+    }
     const toasts = document.getElementById('toasts');
     let lastEv = null;
     function pollEvents() {
       if (!r.eco) return;
       const ev = r.eco.ev || [], maxId = ev.length ? ev[ev.length - 1].id : 0;
-      if (lastEv === null) { lastEv = maxId; return; }
+      if (lastEv === null || (r.world && r.world.firstRun)) { lastEv = maxId; return; } // nothing to report until a habitat is chosen
       for (const e of ev) if (e.id > lastEv && o.interactive()) {
         const d = document.createElement('div'); d.className = 'toast ' + e.level; d.textContent = e.text; toasts.appendChild(d);
         setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 700); }, 7000);
@@ -414,7 +438,7 @@
       }
       lastEv = Math.max(lastEv, maxId);
     }
-    setInterval(() => { updateWater(); updateStat(); renderTutorial(); pollEvents(); }, 500);
+    setInterval(() => { updateWater(); updateStat(); renderTutorial(); pollEvents(); renderChooser(); }, 500);
 
     apply(state);
     setKeys(keys);

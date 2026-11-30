@@ -226,7 +226,7 @@ ipcMain.on('menu:action', (_e, id) => {
   else if (id === 'login' && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: !app.getLoginItemSettings().openAtLogin });
   else if (id === 'clearPlants') sim.command({ type: 'clearPlants' });
   else if (id === 'guide') { sim.command({ type: 'tutorial', action: 'start' }); if (mode !== 'interact') { if (menuWin) menuWin.hide(); toggleInteract(); } }
-  else if (/^scenario:(neglected|established)$/.test(id)) sim.command({ type: 'reset', scenario: id.slice(9) });
+  else if (/^scenario:(neglected|established)(-(pond|stream|mixed))?$/.test(id)) { const [sc, hb] = id.slice(9).split('-'); sim.command({ type: 'reset', scenario: sc, habitat: hb }); }
   else if (/^preset:(small|medium|large|full)$/.test(id)) sim.command({ type: 'terrainPreset', size: id.slice(7) });
   else if (id === 'clearStreams') sim.command({ type: 'clearStreams' });
   else if (id === 'reset') sim.command({ type: 'reset' });
@@ -264,7 +264,9 @@ ipcMain.on('pond:ui', (_e, p) => {
 app.whenReady().then(() => {
   if (!gotLock || QUIT_REQUEST) return;
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
-  sim = createSim({ rects: displayRects(), state: loadState() });
+  const saved = loadState();
+  sim = createSim({ rects: displayRects(), state: saved });
+  if (!saved || sim._state.firstRun) mode = 'interact'; // first start: show the stream / pond chooser
   startLoop();
   createWindows();
   buildTray();

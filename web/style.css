@@ -42,3 +42,9 @@ kbd { color: #fff; }
 .read .g { color: #80e080; } .read .w { color: #f0d080; } .read .b { color: #f07060; }
 .read .lbl { cursor: help; }
 #ui.hidden #tutorial, #ui.hidden #toasts { opacity: 1; }
+
+#chooser { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; z-index: 5; }
+#chooser .t-title { color: #8fd3c4; font-size: 15px; } #chooser .t-title::before { content: "== "; color: #3a7a78; }
+#chooser button.choice { text-align: left; border: 1px solid #2a5a58; padding: 8px 10px; white-space: normal; }
+#chooser button.choice b { color: #e6f5ee; font-weight: normal; }
+#ui.hidden #chooser { opacity: 1; }

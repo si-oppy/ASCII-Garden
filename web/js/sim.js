@@ -108,6 +108,49 @@
       return f;
     }
 
+    // ---------- hands in the water: lift and move stones, or take hold of a branch and jiggle it ----------
+    const MOVABLE = { stone: 1, boulder: 1, flagstone: 1, limb: 1 };
+    const JIGGLE = { brush: 1, roots: 1, fallentree: 1, shrub: 1, lily: 1, lotus: 1, hyacinth: 1, lettuce: 1, cattail: 1, reed: 1, papyrus: 1, iris: 1, eelgrass: 1, hornwort: 1 };
+    st.shakes = {};
+    function grab(x, y) {
+      let best = null, bd = 30;
+      for (const p of st.plants) {
+        if (!MOVABLE[p.type] && !JIGGLE[p.type]) continue;
+        let d = Math.hypot(p.x - x, p.y - y) - p.size * 0.4;
+        if (p.type === 'fallentree' || p.type === 'limb') { const fx = Math.cos(p.rot), fy = Math.sin(p.rot), u = clamp((x - p.x) * fx + (y - p.y) * fy, -p.size / 2, p.size / 2); d = Math.hypot(x - p.x - fx * u, y - p.y - fy * u) - p.size * 0.05; }
+        if (d < bd) { bd = d; best = p; }
+      }
+      if (!best) return false;
+      const move = !!MOVABLE[best.type];
+      st.grab = { id: best.id, move, ox: x - best.x, oy: y - best.y, moved: 0 };
+      if (move) { flush(best); eco.addSilt(best.x, best.y, -0.02, best.size * 0.5); st.eco.sed = Math.min(1, st.eco.sed + 0.01); addRipple(best.x, best.y, 0.45, 60); } // lifting a stone exposes what lives under it and puffs up silt
+      else { st.shakes[best.id] = st.time; flush(best); addRipple(x, y, 0.35, 50); }
+      changed();
+      return true;
+    }
+    function touchMove(c) {
+      if (typeof c.x !== 'number' || typeof c.y !== 'number') return;
+      const g = st.grab;
+      if (!g) { addRipple(c.x, c.y, 0.45, 80); return; }
+      const p = st.plants.find((q) => q.id === g.id);
+      if (!p) { st.grab = null; return; }
+      if (g.move) {
+        const nx = c.x - g.ox, ny = c.y - g.oy;
+        if (inUnion(nx, ny)) { g.moved += Math.hypot(nx - p.x, ny - p.y); p.x = nx; p.y = ny; changed(); }
+      } else { // jiggling: shake it and flush whatever is hiding inside
+        st.shakes[p.id] = st.time;
+        if (rng() < 0.5) flush(p);
+        if (rng() < 0.4) addRipple(c.x + rand(-15, 15), c.y + rand(-15, 15), 0.3, 50);
+      }
+    }
+    function touchEnd() {
+      const g = st.grab; st.grab = null;
+      if (!g) return;
+      const p = st.plants.find((q) => q.id === g.id);
+      if (p && g.move && wet(p.x, p.y, 0.03)) { addRipple(p.x, p.y, Math.min(1.2, 0.4 + p.size / 150), 80, p.size > 40); startle(p.x, p.y, 200, 1); }
+      changed();
+    }
+
     // a dead fish floats belly-up, drifts with the current and slowly breaks down
     function stepDead(f, dt) {
       f.decay = Math.min(1, (f.decay || 0) + dt / 480);
@@ -121,6 +164,39 @@
       f.dead = true; f.decay = 0; f.fleeT = 0;
       eco.event(`${f.name} the ${spec.name} died${f.why ? ' (' + f.why + ')' : ''}. Net out the body before it fouls the water.`, 'bad');
       changed();
+    }
+
+    // how wary each species is (real trout and minnows bolt at a shadow; koi and goldfish are tame)
+    const SKITTISH = { minnow: 1, browntrout: 1, rainbowtrout: 0.85, dace: 0.9, shiner: 0.8, orfe: 0.7, chub: 0.7, pumpkinseed: 0.5, comet: 0.3, shubunkin: 0.3, goldfish: 0.2 };
+    const COVER_R = { brush: 0.45, roots: 0.4, fallentree: 0.35, limb: 0.35, boulder: 0.6, flagstone: 0.5, stone: 0.6, lily: 0.4, lotus: 0.45, hyacinth: 0.4, lettuce: 0.4, eelgrass: 0.4, hornwort: 0.4, reed: 0.3, cattail: 0.3 };
+    const skittish = (f) => SKITTISH[f.species] || 0.1;
+    function coverPoint(p, seed) { // somewhere under / beside a piece of cover
+      const a = (seed % 628) / 100, along = (p.type === 'fallentree' || p.type === 'limb') ? p.size * (((seed % 97) / 97) - 0.5) * 0.7 : 0, r = p.size * COVER_R[p.type] * 0.5;
+      return { x: p.x + Math.cos(p.rot || 0) * along + Math.cos(a) * r * 0.5, y: p.y + Math.sin(p.rot || 0) * along + Math.sin(a) * r * 0.4 };
+    }
+    function nearestCover(x, y, maxD) {
+      let best = null, bd = maxD;
+      for (const p of st.plants) if (COVER_R[p.type] != null && wet(p.x, p.y, 0.03)) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
+      return best;
+    }
+    // something alarming at (x,y): wary fish nearby flee and dive for cover
+    function startle(x, y, radius, strength) {
+      for (const f of st.fish) {
+        if (f.dead || f.jump) continue;
+        const sk = skittish(f), d = Math.hypot(f.x - x, f.y - y);
+        if (d > radius * (0.5 + sk) || rng() > sk * strength * 0.7) continue;
+        f.fleeT = 0.5 + sk * 0.9; f.fleeX = x; f.fleeY = y;
+        if (sk >= 0.5 && strength * sk > 0.45) { const cv = nearestCover(f.x, f.y, 380); if (cv) { f.hideId = cv.id; f.hideT = 4 + sk * 12 + rng() * 6; } }
+      }
+    }
+    // cover was moved or shaken: everything hiding there bursts out
+    function flush(p) {
+      const R = p.size * (COVER_R[p.type] || 0.4) + 40;
+      for (const f of st.fish) {
+        if (f.dead || f.jump) continue;
+        if (f.hideId === p.id || Math.hypot(f.x - p.x, f.y - p.y) < R) { f.hideId = null; f.hideT = 0; f.fleeT = 1.2; f.fleeX = p.x; f.fleeY = p.y; if (rng() < 0.15 * skittish(f)) startJump(f, Math.atan2(f.y - p.y, f.x - p.x), f.size); }
+      }
+      wild.flush(p.x, p.y, R, p.id);
     }
 
     const JUMP_RATE = { orfe: 0.004, browntrout: 0.005, rainbowtrout: 0.006, minnow: 0.003, shiner: 0.003, dace: 0.003, chub: 0.003, pumpkinseed: 0.0015, goldfish: 0.0008, comet: 0.001, shubunkin: 0.001 };
@@ -222,8 +298,28 @@
 
       // food
       let speedBoost = 1, targetDepth = 0.5 + N.noise1(f.seed + t * 0.05) * 0.45;
+      const sk = skittish(f);
+      // hiding: hold station under cover until the coast is clear
+      if (f.hideId) {
+        const cv = st.plants.find((p) => p.id === f.hideId);
+        f.hideT -= dt;
+        if (!cv || f.hideT <= 0) { f.hideId = null; }
+        else {
+          const q = coverPoint(cv, f.seed), ox = q.x - f.x, oy = q.y - f.y, d = Math.hypot(ox, oy) || 1;
+          dx += (ox / d) * 2.5 * Math.min(1, d / 40); dy += (oy / d) * 2.5 * Math.min(1, d / 40);
+          targetDepth = 0.85; if (d < 30) speedBoost = 0.3;
+        }
+      } else if (sk >= 0.7 && st.eco.sun > 0.3 && !st.food.length) { // wary fish loiter near cover in daylight
+        const cv = nearestCover(f.x, f.y, 420);
+        if (cv) { const q = coverPoint(cv, f.seed), ox = q.x - f.x, oy = q.y - f.y, d = Math.hypot(ox, oy) || 1; if (d > 60) { dx += (ox / d) * sk * 0.5; dy += (oy / d) * sk * 0.5; } }
+      }
+      // small, wary fish keep clear of big fish and turtles
+      if (sk >= 0.5 && sz < 110) {
+        for (const o of st.fish) if (!o.dead && o.size > 150 && Math.abs(o.x - f.x) < 140 && Math.abs(o.y - f.y) < 140) { const ox = f.x - o.x, oy = f.y - o.y, d = Math.hypot(ox, oy) || 1; if (d < 130) { dx += (ox / d) * sk * 1.5; dy += (oy / d) * sk * 1.5; } }
+        for (const c of st.critters) if (c.code === 1 && c.state !== 2 && Math.abs(c.x - f.x) < 130 && Math.abs(c.y - f.y) < 130 && Math.hypot(c.x - f.x, c.y - f.y) < 110 && rng() < dt * 2 * sk) { startle(c.x, c.y, 120, 1); break; }
+      }
       f.target = null;
-      if (st.food.length && f.hunger > 0.15) {
+      if (st.food.length && f.hunger > 0.15 && !(f.hideId && sk > 0.6) && !(f.fleeT > 0)) {
         let best = null, bd = 900 * 900;
         for (const fd of st.food) { const d2 = (fd.x - f.x) ** 2 + (fd.y - f.y) ** 2; if (d2 < bd) { bd = d2; best = fd; } }
         if (best) {
@@ -252,9 +348,9 @@
       // low oxygen: gasp at the surface
       const tol = E.fishTol(f.species);
       if (st.eco.DO < tol.doMin + 0.4) { targetDepth = 0.01; if (rng() < dt * 0.8) addRipple(f.x + hx * sz * 0.08, f.y + hy * sz * 0.08, 0.3, 40); }
-      // curiosity: drift toward a resting pointer
+      // curiosity: tame fish drift toward a resting pointer; wary fish give it a wide berth
       const ptr = st.pointer;
-      if (ptr && ptr.calm) {
+      if (ptr && ptr.calm && sk < 0.5) {
         const ox = ptr.x - f.x, oy = ptr.y - f.y, d = Math.hypot(ox, oy);
         if (d < 380 && d > sz * 0.6) { const w = 0.8 * (1 - d / 380) + 0.2; dx += (ox / d) * w; dy += (oy / d) * w; targetDepth = 0.15; }
       }
@@ -324,6 +420,7 @@
 
     // ---------- effects ----------
     function addRipple(x, y, amp, speed, splash) {
+      if (amp >= 0.8 && wild) startle(x, y, 50 + amp * 100, Math.min(1, amp - 0.2)); // a splash sends wary fish for cover
       st.ripples.push({ x, y, t0: st.time, amp: Math.min(1.9, amp), speed: speed || 90, splash: !!splash });
       if (st.ripples.length > 120) st.ripples.shift();
     }
@@ -414,6 +511,7 @@
           break;
         case 'touch':
           if (!num(c.x) || !num(c.y)) return;
+          if (!c.soft && grab(c.x, c.y)) break; // picked something up (or took hold of a branch)
           addRipple(c.x, c.y, c.soft ? 0.45 : 1, c.soft ? 80 : 110);
           if (!c.soft) wild.scare(c.x, c.y);
           if (!c.soft) for (const f of st.fish) {
@@ -423,6 +521,7 @@
           break;
         case 'pointer':
           st.pointer = num(c.x) && num(c.y) ? { x: c.x, y: c.y, calm: !!c.calm } : null;
+          if (st.pointer && num(c.speed) && c.speed > 900) startle(c.x, c.y, 150, Math.min(1, c.speed / 2500)); // a sudden movement overhead
           break;
         case 'plant': {
           if (!num(c.x) || !num(c.y) || st.plants.length >= MAX_PLANTS) return;
@@ -492,22 +591,60 @@
         case 'clearStreams': terr.streams = []; terr.recomputeFlow(); terr.version++; break;
         case 'clearPlants': st.plants = []; changed(); break;
         case 'clearAll': st.fish = []; st.plants = []; st.food = []; st.ripples = []; st.critters = []; st.debris = []; st.devices = []; changed(); break;
-        case 'reset': if (c.scenario === 'neglected') scenarioNeglected(); else scenarioEstablished(); changed(); break;
+        case 'reset': { const hb = ['pond', 'stream', 'mixed'].includes(c.habitat) ? c.habitat : undefined; if (c.scenario === 'neglected') scenarioNeglected(hb); else scenarioEstablished(hb); changed(); break; }
+        case 'chooseHabitat': if (['pond', 'stream', 'mixed'].includes(c.habitat)) { scenarioNeglected(c.habitat); changed(); } break;
+        case 'touchMove': touchMove(c); break;
+        case 'touchEnd': touchEnd(); break;
         case 'waterChange': case 'topUp': case 'additive': case 'net': case 'vacuum': case 'placeDevice': case 'deviceAt': case 'removeDevice': case 'addDebris': case 'tutorial':
           eco.command(c); if (c.type === 'vacuum' || c.type === 'net') { siltPending = true; changed(); }
           break;
       }
     }
 
-    function scenarioEstablished() {
-      st.fish = []; st.plants = []; st.food = [];
-      terr.generate('large', Math.floor(rng() * 1000) + 1); populateDefault(); wild.load([]); wild.populate(); eco.established();
+    function placeNear(type, size, where) { // where: 'bank' (just off the shore), 'fast' (in the current), 'slow' or anywhere
+      let p = randomWaterPoint(where === 'bank' ? 8 : 16);
+      for (let k = 0; k < 40; k++) {
+        const q = randomWaterPoint(where === 'bank' ? 8 : 16), sp = Math.hypot(...terr.flowAt(q.x, q.y, FLOW2));
+        if (where === 'bank' ? !inWater(q.x, q.y, 110) : where === 'fast' ? sp > 30 : where === 'slow' ? sp < 10 : true) { p = q; break; }
+      }
+      const pl = makePlant({ type, x: p.x, y: p.y, size });
+      if (!pl) return null;
+      if (ORIENT[type]) orientFromBank(pl);
+      st.plants.push(pl);
+      return pl;
+    }
+    function addFishN(species, n, health) { for (let i = 0; i < n; i++) { const f = makeFish({ species }); f.health = health == null ? 1 : health; st.fish.push(f); } }
+    function scenarioEstablished(habitat) {
+      habitat = habitat || 'mixed';
+      st.fish = []; st.plants = []; st.food = []; st.firstRun = false;
+      eco.established(habitat);
+      if (habitat === 'stream') {
+        const sc = scale();
+        for (const [sp, n] of [['dace', 6], ['chub', 3], ['browntrout', 1], ['rainbowtrout', 1], ['minnow', 8]]) addFishN(sp, Math.round(n * sc));
+        for (const [type, n, where] of [['cattail', 3, 'bank'], ['reed', 4, 'bank'], ['iris', 2, 'bank'], ['horsetail', 2, 'bank'], ['eelgrass', 3, 'slow'], ['hornwort', 2, 'slow'],
+          ['roots', 2, 'bank'], ['limb', 2, 'fast'], ['fallentree', 1, 'bank'], ['boulder', 2, 'fast'], ['stone', 5, 'fast'], ['flagstone', 2, 'bank'], ['brush', 2, 'slow'], ['shrub', 3, 'bank'], ['lily', 2, 'slow'], ['pebbles', 3, 'fast']])
+          for (let k = 0; k < Math.round(n * sc); k++) placeNear(type, undefined, where);
+        wild.load([]);
+        for (const k of ['slider', 'greenfrog', 'leopardfrog']) wild.command({ type: 'addCritter', species: k, ...randomWaterPoint(20) });
+        for (let k = 0; k < 4; k++) { const st0 = st.plants.filter((p) => p.type === 'stone' || p.type === 'boulder'); const r = st0[k % Math.max(1, st0.length)]; if (r) wild.command({ type: 'addCritter', species: 'crawfish', x: r.x, y: r.y }); }
+        for (let k = 0; k < 5; k++) wild.command({ type: 'addCritter', species: 'strider', ...randomWaterPoint(20) });
+        wild.command({ type: 'addCritter', species: 'dragonfly', ...randomWaterPoint(20) });
+      } else { populateDefault(); wild.load([]); wild.populate(); }
       for (const f of st.fish) f.health = 1;
     }
     // a run-down pond for the guided setup: green water, sludge, low level, rotting debris, two struggling goldfish
-    function scenarioNeglected() {
-      st.fish = []; st.plants = []; st.food = [];
-      eco.neglected();
+    function scenarioNeglected(habitat) {
+      habitat = habitat || 'pond';
+      st.fish = []; st.plants = []; st.food = []; st.firstRun = false;
+      eco.neglected(habitat);
+      if (habitat === 'stream') { // a run-down stream: choked with fallen wood and leaves, a few struggling fish
+        for (const [type, n, where] of [['limb', 3, 'fast'], ['brush', 2, 'slow'], ['roots', 1, 'bank'], ['reed', 2, 'bank'], ['stone', 4, 'fast'], ['boulder', 1, 'fast']]) for (let k = 0; k < n; k++) placeNear(type, undefined, where);
+        addFishN('dace', 3, 0.5); addFishN('chub', 1, 0.55);
+        wild.load([]);
+        for (const p of st.plants.filter((q) => q.type === 'stone').slice(0, 2)) wild.command({ type: 'addCritter', species: 'crawfish', x: p.x, y: p.y });
+        for (let k = 0; k < 3; k++) wild.command({ type: 'addCritter', species: 'strider', ...randomWaterPoint(20) });
+        return;
+      }
       const place = (type, size, nearBank) => {
         let p = randomWaterPoint(20);
         if (nearBank) for (let k = 0; k < 30; k++) { const q = randomWaterPoint(8); if (!inWater(q.x, q.y, 120)) { p = q; break; } }
@@ -516,6 +653,7 @@
       for (let k = 0; k < 3; k++) place('duckweed', rand(130, 170));
       place('lily', 60); place('lily', 50); place('cattail', 60, true);
       for (let k = 0; k < 2; k++) { const f = makeFish({ species: 'goldfish', size: rand(70, 90) }); f.health = 0.45; f.hunger = 0.75; st.fish.push(f); }
+      if (habitat === 'mixed') { addFishN('dace', 2, 0.55); placeNear('limb', undefined, 'fast'); placeNear('stone', undefined, 'fast'); }
       wild.load([]);
       wild.command({ type: 'addCritter', species: 'snail', ...randomWaterPoint(20) });
       wild.command({ type: 'addCritter', species: 'snail', ...randomWaterPoint(20) });
@@ -606,7 +744,8 @@
         statusCache = st.fish.map((f) => [f.id, f.dead ? -1 : +(f.health == null ? 1 : f.health).toFixed(3), +f.hunger.toFixed(3), f.dead ? 'dead' : f.why || ''])
           .concat(st.critters.filter((c) => c.health != null).map((c) => [c.id, +c.health.toFixed(3), 0, c.why || '']));
       }
-      return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot(), deb: eco.snapshotDebris(), eco: eco.readings(), status: statusCache };
+      const shk = []; for (const id in st.shakes) { const age = st.time - st.shakes[id]; if (age < 0.8) shk.push(+id, age); else delete st.shakes[id]; }
+      return { t: st.time, v: st.version, fish, food, rip, crit: wild.snapshot(), deb: eco.snapshotDebris(), eco: eco.readings(), status: statusCache, shk };
     }
 
     function worldInfo(withTerrain) {
@@ -616,14 +755,14 @@
         plants: st.plants.map((p) => ({ ...p })),
         fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, seed: f.seed, name: f.name, speedMul: f.speedMul })),
         critters: wild.meta(),
-        devices: st.devices.map((d) => ({ ...d })), tutorial: eco.tutorialInfo(),
+        devices: st.devices.map((d) => ({ ...d })), tutorial: eco.tutorialInfo(), firstRun: !!st.firstRun, habitat: st.habitat || 'mixed',
         silt: siltPending || withTerrain ? ((siltPending = false), terr.siltBytes()) : undefined,
       };
     }
 
     function serialize() {
       return {
-        v: 1, settings: { ...st.settings },
+        v: 1, settings: { ...st.settings }, firstRun: !!st.firstRun,
         fish: st.fish.map((f) => ({ id: f.id, species: f.species, size: f.size, adult: f.adult, seed: f.seed, name: f.name, speedMul: f.speedMul, x: f.x, y: f.y, heading: f.heading, health: f.health, hunger: f.hunger, dead: f.dead, decay: f.decay })),
         critters: wild.serialize(), terrain: terr.serialize(), eco: eco.serialize(),
         plants: st.plants.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, size: p.size, rot: p.rot, seed: p.seed, flower: p.flower })),
@@ -645,7 +784,8 @@
         }
         for (const p of data.plants || []) if (inUnion(p.x, p.y) && st.plants.length < MAX_PLANTS) { const pl = makePlant(p); if (pl) st.plants.push(pl); }
         if (Array.isArray(data.critters)) wild.load(data.critters); else wild.populate(); // older saves gain wildlife
-        if (!eco.load(data.eco)) eco.established(); // older saves: clean water and basic equipment
+        if (!eco.load(data.eco)) eco.established(data.habitat || 'mixed', true); // older saves: clean water and basic equipment
+        st.firstRun = !!data.firstRun;
         for (const o of [...st.fish, ...st.plants, ...st.critters]) st.nextId = Math.max(st.nextId, o.id + 1);
         changed();
         return true;
@@ -668,7 +808,7 @@
       cscale, suits: (k) => eco.suits(k), eatSilt: (x, y, a) => eco.addSilt(x, y, -a, 12), critHealth: (c, dt) => eco.critHealth(c, dt), event: (t, l) => eco.event(t, l), waste: (a) => eco.waste(a), flowAt: (x, y, o) => terr.flowAt(x, y, o), depthAt: (x, y) => terr.depthAt(x, y), nearestWater,
       randomName: () => NAMES[Math.floor(rng() * NAMES.length)], timeOfDay: () => resolveTheme(st.settings.theme),
     });
-    if (opts.state && load(opts.state)) { /* restored */ } else scenarioNeglected(); // new ponds start run-down with the guided setup
+    if (opts.state && load(opts.state)) { /* restored */ } else { scenarioNeglected('pond'); st.firstRun = true; } // first start: ask stream / pond / either
 
     return {
       step, snapshot, worldInfo, serialize, command, setRects,

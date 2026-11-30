@@ -134,6 +134,7 @@
       this.snaps.push(snap);
       if (this.snaps.length > 8) this.snaps.shift();
       if (snap.eco) this.eco = snap.eco;
+      if (snap.shk) { const m = new Map(); for (let k = 0; k < snap.shk.length; k += 2) m.set(snap.shk[k], snap.shk[k + 1]); this.shaking = m; }
       if (snap.status && snap.status !== this._statusRef) { this._statusRef = snap.status; this.status = new Map(snap.status.map((q) => [q[0], q])); }
     }
 
@@ -843,6 +844,8 @@
 
     // ---------------------------------------------------------------- plants
     drawPlant(p, t) {
+      const sh = this.shaking && this.shaking.get(p.id);
+      if (sh != null) { const amp = (3 + p.size * 0.03) * (1 - sh / 0.8); p = { ...p, x: p.x + Math.sin(sh * 45) * amp, y: p.y + Math.cos(sh * 38) * amp * 0.5 }; } // being jiggled
       const fn = this['plant_' + p.type];
       if (fn) fn.call(this, p, t, N.mulberry32(p.seed));
     }

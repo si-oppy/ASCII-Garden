@@ -28,7 +28,7 @@
       { t: 'choice', k: 'simSpeed', l: 'Time speed', o: [[1, '1x'], [2, '2x'], [5, '5x'], [10, '10x'], [20, '20x']] },
       { t: 'toggle', k: 'erosion', l: 'Bank erosion' },
       { t: 'action', id: 'guide', l: 'Start the setup guide' },
-      { t: 'apply', id: 'scenario', l: 'Start a new pond', o: [['neglected', 'neglected (guided)'], ['established', 'established']] },
+      { t: 'apply', id: 'scenario', l: 'Start over', o: [['neglected-pond', 'neglected pond (guided)'], ['neglected-stream', 'neglected stream (guided)'], ['neglected-mixed', 'neglected pond + creek'], ['established-pond', 'established pond'], ['established-stream', 'established stream'], ['established-mixed', 'established pond + creek']] },
       { h: 'APP' },
       { t: 'action', id: 'interact', l: S && S.mode === 'interact' ? 'Return to wallpaper' : 'Interact with pond', key: 'interact' },
       { t: 'appToggle', id: 'paused', l: 'Pause animation', key: 'pause' },

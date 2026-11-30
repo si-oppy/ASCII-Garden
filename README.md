@@ -47,6 +47,8 @@ watch the water tests. Turtles bask on driftwood.
 - **Two styles:** classic ASCII, or pixel art with finer detail (adjustable pixel size). Pixel art uses **pixel stacking**:
   banks rise above the water, and rocks, logs, fallen trees, shrubs and tall plants are built from stacked layers with
   cast shadows, so they read as solid 3D shapes
+- **Pond or stream:** on first start, choose a pond, a stream winding across your screens, or no preference (a pond
+  with a creek through it); each has its own terrain, fish and temperature
 - **Pond management sim:** a new pond starts neglected (green water, sludge, low water, rotting leaves, two
   struggling goldfish) and a step-by-step guide walks you through fixing it and explains what everything does
 - **Water chemistry:** temperature, oxygen, CO2, ammonia (and its toxic free form), nitrite, nitrate, phosphate,
@@ -76,6 +78,9 @@ watch the water tests. Turtles bask on driftwood.
 - **13 plants:** lilies, lotus, duckweed, cattails, reeds, papyrus, iris, eelgrass, hornwort and more
 - **Stones and wood:** stones, boulders, flagstones, pebble beds, tree roots, brush piles, shrubs, fallen trees and
   fallen limbs; turtles bask on the big ones and roots and shrubs hold the banks
+- **Wary fish:** trout, minnows, dace, shiners, orfe and chub are skittish like the real thing. They bolt from splashes,
+  sudden cursor movements, big fish and turtles, and hide under brush, roots, fallen wood, lily pads and boulders;
+  koi and goldfish are tame and come to a resting cursor
 - **Wildlife:** turtles, frogs, crawfish, water striders, whirligig beetles, dragonflies, snails and tadpoles;
   crawfish move in by themselves once the water is clean and there are rocks or wood to hide under
 - **Living ecosystem:** frogs lay spawn that becomes tadpoles and then frogs, well-fed fish breed,
@@ -161,7 +166,7 @@ The pond sits behind your desktop icons, and the app lives in the **system tray*
 | Key | Tool | What it does |
 |---|---|---|
 | `1` | Feed | Click or drag to drop food |
-| `2` | Touch | Tap to startle fish, drag to make ripples |
+| `2` | Touch | Tap to startle fish, drag to make ripples; drag a stone or limb to move it (see what hides under it), or drag on brush, roots, weeds or lily pads to jiggle them and flush out hiding fish |
 | `3` | Plant | Pick a plant, stone or piece of wood, click or drag to place it (fallen trees and roots grow out from the nearest bank) |
 | `4` | Fish | Pick a variety, click to release it |
 | `5` | Wildlife | Pick an animal, click to release it |

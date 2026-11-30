@@ -157,7 +157,7 @@
       const aer = 0.0022 + 0.0035 * clamp(t.streams.reduce((a, s) => a + s.pts.length / 2, 0) / (40 * Vn), 0, 2) + 0.012 * count('aerator') / Vn + 0.004 * filt / Vn;
       const uv = count('uv');
       // temperature follows the air, damped by shade and depth
-      const air = 18 + 7 * Math.sin(((h - 9) / 24) * 2 * PI) - shade * 2;
+      const air = 18 + 7 * Math.sin(((h - 9) / 24) * 2 * PI) - shade * 2 - (st.habitat === 'stream' ? 4 : st.habitat === 'mixed' ? 1.5 : 0); // streams run cool
       e.temp += (air - e.temp) * 0.0006 * dt;
       const sat = 14.6 - 0.41 * e.temp + 0.008 * e.temp * e.temp - 0.000078 * e.temp ** 3;
       const light = sun * (1 - shade * 0.6) * (1 - clamp(e.algae * 0.9 + e.sed, 0, 1) * 0.4);
@@ -385,7 +385,11 @@
       if (tu.step < 0 || tu.step >= TUTORIAL.length) return { step: tu.step, total: TUTORIAL.length };
       const s = TUTORIAL[tu.step];
       const prog = s.count ? `${Math.min(s.need, tu.counters[s.count] || 0)}/${s.need}` : '';
-      return { step: tu.step, total: TUTORIAL.length, id: s.id, title: s.title, text: s.text, goal: s.goal, progress: prog, tool: s.tool, dismissed: tu.dismissed };
+      let text = s.text;
+      if (s.id === 'welcome' && st.habitat === 'stream') text = 'This stream has been neglected for a long time: fallen limbs and leaf packs choke the channel, sludge has built up in the pools, the water is low and cloudy, and the last few dace and a creek chub are struggling.\n\nStart by testing the water. Open the Water panel to see what is going on.';
+      if (s.id === 'welcome' && st.habitat === 'mixed') text = 'This pond and the creek running through it have been left alone for a long time: the water is green and smelly, the level is low, debris is rotting in it, and a couple of goldfish and dace are struggling.\n\nStart by testing the water. Open the Water panel to see what is going on.';
+      if (s.id === 'aerate' && st.habitat === 'stream') text = 'Moving water picks up oxygen, but slow pools and warm days can still run short, especially with rotting wood and sludge. Trout need at least 7 mg/L.\n\nOpen the Equipment tool and place an aerator in a slow pool.';
+      return { step: tu.step, total: TUTORIAL.length, id: s.id, title: s.title, text, goal: s.goal, progress: prog, tool: s.tool, dismissed: tu.dismissed };
     }
 
     // ---------------------------------------------------------------- commands
@@ -485,16 +489,27 @@
     }
 
     // ---------------------------------------------------------------- scenarios
-    function neglected() {
+    // habitat terrain: 'pond' (still water), 'stream' (a winding stream across the screens), 'mixed' (pond with a creek through it)
+    function shapeHabitat(habitat, preset) {
+      const t = T(), seed = Math.floor(rng() * 1000) + 1;
+      st.habitat = habitat;
+      if (habitat === 'stream') t.generateStream(seed, 'stream');
+      else { t.generate(preset, seed); t.streams = []; if (habitat === 'mixed') t.generateStream(seed + 11, 'creek'); }
+    }
+    function neglected(habitat) {
       const t = T();
-      t.generate('medium', Math.floor(rng() * 1000) + 1); t.streams = [];
-      t.level = 0.74;
-      for (let k = 0; k < t.silt.length; k++) {
-        const x = k % t.cols, y = Math.floor(k / t.cols);
-        t.silt[k] = clamp(0.25 + N.noise3(x * 0.12, y * 0.12, 4.4) * 0.9, 0, 0.95);
+      habitat = habitat || 'pond';
+      shapeHabitat(habitat, 'medium');
+      t.level = habitat === 'stream' ? 0.86 : 0.74;
+      t.recomputeFlow();
+      for (let k = 0; k < t.silt.length; k++) { // sludge settles where the water is slow
+        const x = k % t.cols, y = Math.floor(k / t.cols), slow = 1 - Math.min(1, Math.hypot(t.fx[k], t.fy[k]) / 45);
+        t.silt[k] = clamp((0.25 + N.noise3(x * 0.12, y * 0.12, 4.4) * 0.9) * (0.3 + 0.7 * slow), 0, 0.95);
       }
-      t.recomputeFlow(); t.version++;
-      Object.assign(st.eco, defaults(), { temp: 22, DO: 4.2, CO2: 9, pH: 6.8, turb: 0.7, TAN: 1.3, NO2: 0.6, NO3: 48, PO4: 1.3, KH: 1.6, GH: 3, algae: 0.62, sed: 0.18, H2S: 0.004, b1: 0.03, b2: 0.02 });
+      t.version++;
+      Object.assign(st.eco, defaults(), habitat === 'stream'
+        ? { temp: 16, DO: 6.2, CO2: 4, pH: 7.1, turb: 0.4, TAN: 0.7, NO2: 0.3, NO3: 30, PO4: 0.6, KH: 3, GH: 5, algae: 0.28, sed: 0.15, H2S: 0.002, b1: 0.1, b2: 0.08 }
+        : { temp: 22, DO: 4.2, CO2: 9, pH: 6.8, turb: 0.7, TAN: 1.3, NO2: 0.6, NO3: 48, PO4: 1.3, KH: 1.6, GH: 3, algae: 0.62, sed: 0.18, H2S: 0.004, b1: 0.03, b2: 0.02 });
       st.debris = []; st.devices = [];
       for (let k = 0; k < 26; k++) addDebris('leaf', { soak: rand(0, 0.6) });
       for (let k = 0; k < 6; k++) addDebris('twig', { soak: rand(0, 0.4) });
@@ -502,12 +517,14 @@
       st.tutorial = { step: 0, flags: {}, counters: {}, dismissed: false };
       st.alarm = {};
     }
-    function established() {
-      Object.assign(st.eco, defaults());
+    function established(habitat, keepTerrain) {
+      habitat = habitat || 'mixed';
+      if (keepTerrain) st.habitat = habitat; else shapeHabitat(habitat, 'large');
+      Object.assign(st.eco, defaults(), habitat === 'stream' ? { temp: 15, DO: 9.5 } : {});
       st.debris = []; st.devices = [];
       for (let k = 0; k < 6; k++) addDebris('leaf');
       addDebris('drift');
-      const a = ctx.randomWaterPoint(80); st.devices.push({ id: st.nextId++, kind: 'aerator', x: a.x, y: a.y, clog: 0 });
+      const a = ctx.randomWaterPoint(80); if (habitat !== 'stream') st.devices.push({ id: st.nextId++, kind: 'aerator', x: a.x, y: a.y, clog: 0 });
       const f = nearShorePoint(70); st.devices.push({ id: st.nextId++, kind: 'filter', x: f.x, y: f.y, clog: 0.1 });
       st.tutorial = { step: -1, flags: {}, counters: {}, dismissed: false };
     }
@@ -530,11 +547,12 @@
     }
     function serialize() {
       return { eco: { ...st.eco }, debris: st.debris.map((d) => ({ id: d.id, kind: d.kind, x: d.x, y: d.y, rot: d.rot, size: d.size, age: d.age, soak: d.soak, seed: d.seed })),
-        devices: st.devices.map((d) => ({ ...d })), tutorial: st.tutorial };
+        devices: st.devices.map((d) => ({ ...d })), tutorial: st.tutorial, habitat: st.habitat };
     }
     function load(o) {
       if (!o || !o.eco) return false;
       st.eco = Object.assign(defaults(), o.eco);
+      st.habitat = o.habitat || 'mixed';
       st.debris = []; for (const d of o.debris || []) if (['leaf', 'twig', 'drift'].includes(d.kind)) addDebris(d.kind, d);
       st.devices = (o.devices || []).filter((d) => ['aerator', 'filter', 'uv'].includes(d.kind)).map((d) => ({ id: d.id, kind: d.kind, x: d.x, y: d.y, clog: clamp(+d.clog || 0, 0, 1) }));
       st.tutorial = o.tutorial && typeof o.tutorial.step === 'number' ? { flags: {}, counters: {}, ...o.tutorial } : { step: -1, flags: {}, counters: {}, dismissed: false };

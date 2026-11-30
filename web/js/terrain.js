@@ -5,7 +5,7 @@
   else root.PondTerrain = factory(root.PondNoise);
 })(typeof self !== 'undefined' ? self : this, function (N) {
   'use strict';
-  const TILE = 16, STREAM_SPEED = 75;
+  const TILE = 16, STREAM_SPEED = 75, PI = Math.PI;
   const PRESETS = { small: 300, medium: 150, large: 50, full: 0 }; // bank width in px
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -124,6 +124,39 @@
           }
       }
       flowDirty = true; T.version++;
+    };
+
+    // A winding stream along the long axis of the layout: pools, riffles with stones, current all the way through.
+    // mode 'stream' carves it into dry land; mode 'creek' runs a narrower creek through an existing pond.
+    T.generateStream = (seed, mode) => {
+      const rng = N.mulberry32(seed * 31 + 7), creek = mode === 'creek';
+      if (!creek) { T.depth.fill(0); T.rock.fill(0); T.silt.fill(0); T.streams = []; }
+      const W = T.cols * TILE, H = T.rows * TILE, horiz = W >= H, span = horiz ? W : H, cross = horiz ? H : W;
+      const mid = (horiz ? T.y0 : T.x0) + cross * (0.5 + (rng() - 0.5) * 0.15), amp = cross * (creek ? 0.12 : 0.2), ph = rng() * 6, waves = 1 + rng() * 0.8;
+      const path = [], widths = [];
+      for (let u = -0.04; u <= 1.04; u += 0.02) {
+        const along = (horiz ? T.x0 : T.y0) + u * span, c = mid + amp * Math.sin(u * 2 * PI * waves + ph) + amp * 0.25 * Math.sin(u * 13 + ph * 2);
+        path.push(horiz ? along : c, horiz ? c : along);
+        widths.push(cross * (creek ? 0.06 : 0.11) * (0.75 + 0.6 * (N.noise1(u * 7 + seed) * 0.5 + 0.5)));
+      }
+      const wmax = Math.max(...widths);
+      for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
+        const x = T.x0 + (i + 0.5) * TILE, y = T.y0 + (j + 0.5) * TILE;
+        if (!T.inUnion(x, y)) continue;
+        let best = Infinity, bw = 1;
+        for (let s = 0; s + 3 < path.length; s += 2) {
+          const ax = path[s], ay = path[s + 1], ex = path[s + 2] - ax, ey = path[s + 3] - ay, l2 = ex * ex + ey * ey || 1;
+          const t = clamp(((x - ax) * ex + (y - ay) * ey) / l2, 0, 1), d = Math.hypot(x - ax - ex * t, y - ay - ey * t);
+          if (d < best) { best = d; bw = widths[s / 2] + (widths[s / 2 + 1] - widths[s / 2]) * t; }
+        }
+        if (best > bw) continue;
+        const pool = bw > wmax * 0.8 ? 0.22 : 0, q = best / bw;
+        const k = j * T.cols + i, dep = 0.14 + 0.45 * (1 - q * q) + pool;
+        T.depth[k] = Math.max(T.depth[k], Math.min(1, dep));
+        if (!creek && bw < wmax * 0.7 && q < 0.85 && rng() < 0.12) T.rock[k] = 1; // riffles: stones in the fast, narrow runs
+      }
+      for (let s = 0; s + 7 < path.length; s += 6) T.addStream(path.slice(s, s + 8), widths[s / 2] * 0.8);
+      T.recomputeFlow(); T.version++;
     };
 
     // brush painting; r in px, falloff toward the edge
