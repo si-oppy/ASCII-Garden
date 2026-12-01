@@ -519,7 +519,7 @@
     }
     function established(habitat, keepTerrain) {
       habitat = habitat || 'mixed';
-      if (keepTerrain) st.habitat = habitat; else shapeHabitat(habitat, 'large');
+      if (keepTerrain) st.habitat = habitat; else { shapeHabitat(habitat, 'large'); T().level = 1; T().fillWater(); T().recomputeFlow(); T().version++; }
       Object.assign(st.eco, defaults(), habitat === 'stream' ? { temp: 15, DO: 9.5 } : {});
       st.debris = []; st.devices = [];
       for (let k = 0; k < 6; k++) addDebris('leaf');

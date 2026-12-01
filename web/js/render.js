@@ -535,8 +535,7 @@
       const T = this.terrain, er = this.eco && this.eco.r;
       const ecoT = er ? { algae: er.algae01 || 0, sed: er.sed || 0, turb: (er.turb || 0) / 100 } : null;
       const mud = mix(th.sand, [60, 46, 30], 0.6), green = mix([46, 104, 46], th.deep, 0.25), brown = [104, 90, 60];
-      const P = 2.4, cyc = t / P, ph1 = cyc - Math.floor(cyc), ph2 = (cyc + 0.5) - Math.floor(cyc + 0.5);
-      const w1 = 1 - Math.abs(2 * ph1 - 1), w2 = 1 - w1, z1 = Math.floor(cyc) * 3.17, z2 = Math.floor(cyc + 0.5) * 3.17 + 1.3;
+      const P = 2.4;
       if (this.pixel) {
         const nb = ((cols + 1) >> 1) * ((this.rows + 1) >> 1);
         if (!this.VBLK || this.VBLK.length !== nb) { this.VBLK = new Float32Array(nb); this.CBLK = new Uint8Array(nb); }
@@ -594,11 +593,23 @@
           const blk = this.pixel && (c & 1 || r & 1) ? this.VBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] : NaN;
           let v0 = blk;
           if (v0 !== v0) {
-            const a1 = N.noise3((px - fx * ph1 * P) * sx, (py - fy * ph1 * P) * sy, z1 + tt * 0.06);
-            const a2 = N.noise3((px - fx * ph2 * P) * sx, (py - fy * ph2 * P) * sy, z2 + tt * 0.06);
-            const b1 = N.noise3((px - fx * ph1 * P) * sx * 2.6, (py - fy * ph1 * P) * sy * 2.6, z1 * 1.7 + tt * 0.15);
-            const b2 = N.noise3((px - fx * ph2 * P) * sx * 2.6, (py - fy * ph2 * P) * sy * 2.6, z2 * 1.7 + tt * 0.15);
-            v0 = (a1 * w1 + a2 * w2) * 1.15 + (b1 * w1 + b2 * w2) * 0.6;
+            // still water: one slowly evolving noise field (no phase cycling at all)
+            const still = N.noise3(px * sx, py * sy, tt * 0.06) * 1.15 + N.noise3(px * sx * 2.6, py * sy * 2.6, 7.7 + tt * 0.15) * 0.6;
+            const mv = clamp((sp - 3) / 12, 0, 1);
+            v0 = still;
+            if (mv > 0) {
+              // moving water: two-phase flow map, with the phase offset smoothly across the surface so the reset
+              // never happens everywhere at once, and the blend normalised so contrast doesn't dip mid-cycle
+              const cyc = t / P + (N.noise3(px * 0.004, py * 0.008, 3.3) + 0.5) * 3;
+              const fc = Math.floor(cyc), ph1 = cyc - fc, fc2 = Math.floor(cyc + 0.5), ph2 = cyc + 0.5 - fc2;
+              const w1 = 1 - Math.abs(2 * ph1 - 1), w2 = 1 - w1, nrm = 1 / Math.sqrt(w1 * w1 + w2 * w2), z1 = fc * 3.17, z2 = fc2 * 3.17 + 1.3;
+              const a1 = N.noise3((px - fx * ph1 * P) * sx, (py - fy * ph1 * P) * sy, z1 + tt * 0.06);
+              const a2 = N.noise3((px - fx * ph2 * P) * sx, (py - fy * ph2 * P) * sy, z2 + tt * 0.06);
+              const b1 = N.noise3((px - fx * ph1 * P) * sx * 2.6, (py - fy * ph1 * P) * sy * 2.6, z1 * 1.7 + tt * 0.15);
+              const b2 = N.noise3((px - fx * ph2 * P) * sx * 2.6, (py - fy * ph2 * P) * sy * 2.6, z2 * 1.7 + tt * 0.15);
+              const flow = ((a1 * w1 + a2 * w2) * 1.15 + (b1 * w1 + b2 * w2) * 0.6) * nrm;
+              v0 = mv >= 1 ? flow : still + (flow - still) * mv;
+            }
             if (this.pixel) this.VBLK[((r >> 1) * ((cols + 1) >> 1)) + (c >> 1)] = v0;
           }
           const v = v0 + rp + (this.pixel ? (N.hash2(gx, gy, 11) - 0.5) * 0.16 : 0);

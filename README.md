@@ -30,6 +30,24 @@ watch the water tests. Turtles bask on driftwood.
 |:-:|:-:|
 | ![Pond care, ASCII](docs/care.png) | ![Pond care, pixel art](docs/care-pixel.png) |
 
+### Shape the land
+
+Dig, fill, deepen and add rocks or streams with the Shape tool. Newly dug ground starts as a muddy bed and fills
+from the connected water; here a lagoon with an island is filling from the stream.
+
+| ASCII | Pixel art |
+|:-:|:-:|
+| ![Terrain shaping, ASCII](docs/terrain.png) | ![Terrain shaping, pixel art](docs/terrain-pixel.png) |
+
+### Stones and wood
+
+Fallen trees, roots, brush piles, boulders, stones, flagstones, pebble beds, limbs and shrubs. Turtles bask on
+them, crawfish hide under them and wary fish shelter in them.
+
+| ASCII | Pixel art |
+|:-:|:-:|
+| ![Decor, ASCII](docs/decor.png) | ![Decor, pixel art](docs/decor-pixel.png) |
+
 ### Across all your monitors
 
 ![Multi-monitor](docs/multi-monitor.png)
