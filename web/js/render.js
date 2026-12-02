@@ -95,10 +95,69 @@
       this.delay = 1 / 30; this.settings = { ...SIM.DEFAULT_SETTINGS }; this.theme = THEMES.day;
       this.selectedId = null; this.hoverId = null; this.ghost = null; this.cursor = null;
       this.lastFish = []; this.fireflies = []; this.t = 0;
+      this.cam = { zoom: 1, targetZoom: 1, panX: 0, panY: 0, targetPanX: 0, targetPanY: 0, anchor: null, lastSec: 0 };
       this.layout();
     }
 
     setView(v) { this.view = v; this.layout(); }
+
+    clampPan(px, py, z) {
+      const maxX = Math.max(0, this.view.w * (1 - 1 / z)), maxY = Math.max(0, this.view.h * (1 - 1 / z));
+      return [clamp(px, 0, maxX), clamp(py, 0, maxY)];
+    }
+
+    zoomAt(sx, sy, deltaY) {
+      const c = this.cam;
+      const vx = c.panX + sx / c.zoom, vy = c.panY + sy / c.zoom;
+      const step = Math.exp(-clamp(deltaY, -240, 240) * 0.0018);
+      let nz = clamp(c.targetZoom * step, 1, 5);
+      if (nz < 1.02) nz = 1;
+      c.targetZoom = nz;
+      c.anchor = nz > 1 ? { sx, sy, vx, vy } : null;
+      const [tx, ty] = this.clampPan(vx - sx / nz, vy - sy / nz, nz);
+      c.targetPanX = tx; c.targetPanY = ty;
+    }
+
+    panBy(dxScreen, dyScreen) {
+      const c = this.cam;
+      if (c.zoom <= 1.001) return;
+      c.anchor = null;
+      const [px, py] = this.clampPan(c.panX - dxScreen / c.zoom, c.panY - dyScreen / c.zoom, c.zoom);
+      c.panX = c.targetPanX = px;
+      c.panY = c.targetPanY = py;
+    }
+
+    resetZoom(immediate) {
+      const c = this.cam;
+      c.targetZoom = 1; c.targetPanX = 0; c.targetPanY = 0; c.anchor = null;
+      if (immediate) { c.zoom = 1; c.panX = 0; c.panY = 0; }
+    }
+
+    screenToWorld(sx, sy) {
+      const c = this.cam;
+      return { x: this.view.x + c.panX + sx / c.zoom, y: this.view.y + c.panY + sy / c.zoom };
+    }
+
+    stepCamera(nowSec) {
+      const c = this.cam;
+      const dt = c.lastSec ? clamp(nowSec - c.lastSec, 0, 0.1) : 1 / 60;
+      c.lastSec = nowSec;
+      const k = 1 - Math.exp(-dt * 18);
+      c.zoom += (c.targetZoom - c.zoom) * k;
+      if (Math.abs(c.targetZoom - c.zoom) < 0.0005) c.zoom = c.targetZoom;
+      if (c.anchor && c.zoom > 1.001) {
+        const [px, py] = this.clampPan(c.anchor.vx - c.anchor.sx / c.zoom, c.anchor.vy - c.anchor.sy / c.zoom, c.zoom);
+        c.panX = px; c.panY = py;
+      } else {
+        c.panX += (c.targetPanX - c.panX) * k;
+        c.panY += (c.targetPanY - c.panY) * k;
+        const [px, py] = this.clampPan(c.panX, c.panY, c.zoom);
+        c.panX = px; c.panY = py;
+      }
+      if (c.targetZoom === 1 && c.zoom <= 1.001) {
+        c.zoom = 1; c.panX = 0; c.panY = 0; c.anchor = null;
+      }
+    }
 
     setWorld(info) {
       const old = this.world;
@@ -167,6 +226,16 @@
       this.FX = new Float32Array(n); this.FY = new Float32Array(n); this.WHITE = new Float32Array(n); this.SHORE = new Float32Array(n);
       this.RIP = new Float32Array(n); this.RANG = new Float32Array(n);
       this.SCH = new Uint8Array(n); this.SFG = new Uint16Array(n); this.CAU = new Uint8Array(n); this.FD = new Float32Array(n); this.fcells = [];
+      if (!this.acan) this.acan = document.createElement('canvas');
+      this.acan.width = this.canvas.width; this.acan.height = this.canvas.height;
+      this.actx = this.acan.getContext('2d', { alpha: false });
+      this.actx.font = ctx.font;
+      this.actx.fillStyle = '#000'; this.actx.fillRect(0, 0, this.acan.width, this.acan.height);
+      if (this.cam) {
+        const [px, py] = this.clampPan(this.cam.panX, this.cam.panY, this.cam.zoom);
+        const [tx, ty] = this.clampPan(this.cam.targetPanX, this.cam.targetPanY, this.cam.targetZoom);
+        this.cam.panX = px; this.cam.panY = py; this.cam.targetPanX = tx; this.cam.targetPanY = ty;
+      }
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       this.buildStatic();
     }
@@ -457,6 +526,7 @@
 
     render(nowSec) {
       if (!this.world || !this.snaps.length) return;
+      this.stepCamera(nowSec);
       const rt = nowSec + this.offset - this.delay;
       const st = this.interpolate(rt);
       if (!st) return;
@@ -1098,6 +1168,7 @@
     // pixel art: each cell becomes one pixel, coloured from its background and foreground by glyph ink
     blitPixels() {
       const cols = this.cols, rows = this.rows, ctx = this.ctx;
+      const cam = this.cam, z = cam ? cam.zoom : 1, px = cam ? cam.panX : 0, py = cam ? cam.panY : 0, dpr = this.dpr;
       if (!this.pimg || this.pimg.width !== cols || this.pimg.height !== rows) {
         this.pimg = new ImageData(cols, rows); this.pcan = document.createElement('canvas'); this.pcan.width = cols; this.pcan.height = rows; this.pctx = this.pcan.getContext('2d');
       }
@@ -1110,12 +1181,13 @@
         D[o] = br + (((f >> 10) & 31) * 8.226 - br) * a; D[o + 1] = bgc + (((f >> 5) & 31) * 8.226 - bgc) * a; D[o + 2] = bb + ((f & 31) * 8.226 - bb) * a; D[o + 3] = 255;
       }
       this.pctx.putImageData(this.pimg, 0, 0);
+      if (z > 1.001) { ctx.fillStyle = '#03141c'; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); }
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.pcan, this.oxDev, this.oyDev, cols * this.cwDev, rows * this.chDev);
+      ctx.drawImage(this.pcan, (this.oxDev - px * dpr) * z, (this.oyDev - py * dpr) * z, cols * this.cwDev * z, rows * this.chDev * z);
       if (this.textOverlay.length) {
-        const dpr = this.dpr; ctx.font = `${12 * dpr}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = `${12 * dpr}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         for (const o of this.textOverlay) {
-          const X = (o.x - this.view.x) * dpr, Y = (o.y - this.view.y) * dpr, w = ctx.measureText(o.text).width + 6 * dpr;
+          const X = (o.x - this.view.x - px) * z * dpr, Y = (o.y - this.view.y - py) * z * dpr, w = ctx.measureText(o.text).width + 6 * dpr;
           if (o.box) { ctx.fillStyle = 'rgba(20,28,36,0.85)'; ctx.fillRect(X - w / 2, Y - 9 * dpr, w, 18 * dpr); }
           ctx.globalAlpha = o.alpha == null ? 1 : o.alpha; ctx.fillStyle = o.col || '#fffae6'; ctx.fillText(o.text, X, Y); ctx.globalAlpha = 1;
         }
@@ -1124,9 +1196,9 @@
 
     blit() {
       if (this.pixel) { this.blitPixels(); return; }
-      const ctx = this.ctx, cols = this.cols, cwD = this.cwDev, chD = this.chDev, ox = this.oxDev, oy = this.oyDev;
+      const ctx = this.ctx, actx = this.actx, cols = this.cols, cwD = this.cwDev, chD = this.chDev, ox = this.oxDev, oy = this.oyDev;
       const CH = this.CH, FG = this.FG, BG = this.BG, PREV = this.PREV;
-      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      actx.textBaseline = 'middle'; actx.textAlign = 'center';
       let lastStyle = -1;
       const half = chD / 2 + 0.5;
       for (let i = 0; i < this.n; i++) {
@@ -1134,12 +1206,21 @@
         if (PREV[i] === key) continue;
         PREV[i] = key;
         const x = ox + (i % cols) * cwD, y = oy + ((i / cols) | 0) * chD;
-        if (lastStyle !== BG[i]) { ctx.fillStyle = colStr(BG[i]); lastStyle = BG[i]; }
-        ctx.fillRect(x, y, cwD, chD);
+        if (lastStyle !== BG[i]) { actx.fillStyle = colStr(BG[i]); lastStyle = BG[i]; }
+        actx.fillRect(x, y, cwD, chD);
         if (chc !== 32) {
-          ctx.fillStyle = colStr(FG[i]); lastStyle = -1;
-          ctx.fillText(String.fromCharCode(chc), x + cwD / 2, y + half);
+          actx.fillStyle = colStr(FG[i]); lastStyle = -1;
+          actx.fillText(String.fromCharCode(chc), x + cwD / 2, y + half);
         }
+      }
+      const cam = this.cam, z = cam ? cam.zoom : 1, px = cam ? cam.panX : 0, py = cam ? cam.panY : 0, dpr = this.dpr;
+      if (z <= 1.001 && px === 0 && py === 0) {
+        ctx.drawImage(this.acan, 0, 0);
+      } else {
+        ctx.fillStyle = '#03141c';
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(this.acan, -px * z * dpr, -py * z * dpr, this.canvas.width * z, this.canvas.height * z);
       }
     }
 

@@ -151,7 +151,7 @@ function pushMenuState() { if (menuWin && !menuWin.isDestroyed() && menuWin.isVi
 
 function createMenu() {
   menuWin = new BrowserWindow({
-    width: 660, height: 640, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+    width: 720, height: 660, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#020c0f', title: 'ASCII Garden settings', icon: path.join(ASSETS, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });

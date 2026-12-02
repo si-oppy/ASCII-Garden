@@ -44,7 +44,7 @@ Every fish, animal, plant, decoration and pond item, in both render styles (swit
 | **Crawfish**<br><sub>Walks the bottom scavenging food, dead fish and sludge. Hides under rocks and wood by day. Moves in on its own when the water is clean and there is cover.</sub> | <img src="gallery/ascii/wild-crawfish.png" width="300"> | <img src="gallery/pixel/wild-crawfish.png" width="300"> |
 | **Frogspawn**<br><sub>Frog eggs. Hatches into tadpoles.</sub> | <img src="gallery/ascii/wild-spawn.png" width="300"> | <img src="gallery/pixel/wild-spawn.png" width="300"> |
 
-## Plants (14)
+## Plants (13)
 
 | | ASCII | Pixel art |
 |:--|:-:|:-:|
@@ -61,12 +61,12 @@ Every fish, animal, plant, decoration and pond item, in both render styles (swit
 | **Horsetail <sub>(Marginal)</sub>**<br><sub>Dense patch of jointed stems.</sub> | <img src="gallery/ascii/plant-horsetail.png" width="300"> | <img src="gallery/pixel/plant-horsetail.png" width="300"> |
 | **Eelgrass <sub>(Submerged)</sub>**<br><sub>Submerged ribbons that wave in the current. Drawn under the fish.</sub> | <img src="gallery/ascii/plant-eelgrass.png" width="300"> | <img src="gallery/pixel/plant-eelgrass.png" width="300"> |
 | **Hornwort <sub>(Submerged)</sub>**<br><sub>Bushy submerged plant. Drawn under the fish.</sub> | <img src="gallery/ascii/plant-hornwort.png" width="300"> | <img src="gallery/pixel/plant-hornwort.png" width="300"> |
-| **Stone <sub>(Decor)</sub>**<br><sub>Mossy rock. Turtles climb onto it to bask.</sub> | <img src="gallery/ascii/plant-stone.png" width="300"> | <img src="gallery/pixel/plant-stone.png" width="300"> |
 
-## Stones and wood (8)
+## Stones and wood (9)
 
 | | ASCII | Pixel art |
 |:--|:-:|:-:|
+| **Stone <sub>(Decor)</sub>**<br><sub>Mossy rock. Turtles climb onto it to bask.</sub> | <img src="gallery/ascii/plant-stone.png" width="300"> | <img src="gallery/pixel/plant-stone.png" width="300"> |
 | **Boulder**<br><sub>Big rock, raised in pixel art. Turtles bask on it and it protects the bank.</sub> | <img src="gallery/ascii/plant-boulder.png" width="300"> | <img src="gallery/pixel/plant-boulder.png" width="300"> |
 | **Flagstone**<br><sub>Flat stepping stone. Frogs and turtles sit on it.</sub> | <img src="gallery/ascii/plant-flagstone.png" width="300"> | <img src="gallery/pixel/plant-flagstone.png" width="300"> |
 | **Tree roots**<br><sub>Tree roots reaching into the water from the bank. Hold the bank and shelter crawfish.</sub> | <img src="gallery/ascii/plant-roots.png" width="300"> | <img src="gallery/pixel/plant-roots.png" width="300"> |

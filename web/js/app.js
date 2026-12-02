@@ -16,12 +16,13 @@
     view = { x: +q.get('x') || 0, y: +q.get('y') || 0, w: +q.get('w') || innerWidth, h: +q.get('h') || innerHeight };
     renderer = new PondRenderer(canvas, view);
     renderer.delay = 2.5 / 60;
-    host.onWorld((w) => renderer.setWorld(w));
+    host.onWorld((w) => { renderer.setWorld(w); ui && ui.refresh(); });
     host.onSnap((s) => renderer.pushSnap(s, now()));
     host.onUi((s) => ui && ui.apply(s));
     ui = PondUI.createUI({ renderer, canvas, cmd: host.cmd, shareUi: host.shareUi, interactive, electron: true, onDone: host.done, openMenu: host.openMenu });
     if (host.onKeys) host.onKeys((k) => ui.setKeys(k));
     ui.setVisible(interactive());
+    if (!interactive()) renderer.resetZoom(true);
     window.addEventListener('resize', () => { view = { ...view, w: innerWidth, h: innerHeight }; renderer.setView(view); });
     host.ready();
   } else {
@@ -35,7 +36,7 @@
     const cmd = (c) => sim.command(c);
     ui = PondUI.createUI({ renderer, canvas, cmd, interactive, electron: false });
     ui.setVisible(true);
-    setTimeout(() => ui.flash('Press ? for help, H to hide the toolbar'), 800);
+    setTimeout(() => ui.flash('Scroll to switch tools · Ctrl+Scroll to zoom · ? for help'), 800);
     window.addEventListener('resize', () => {
       view = { x: 0, y: 0, w: innerWidth, h: innerHeight };
       sim.setRects([{ ...view }]); renderer.setView(view);
@@ -52,7 +53,7 @@
       if (sim.version !== lastVersion) {
         lastVersion = sim.version;
         const tv = sim.terrainVersion, withT = tv !== lastTerrain; lastTerrain = tv;
-        renderer.setWorld(sim.worldInfo(withT)); setTimeout(save, 500);
+        renderer.setWorld(sim.worldInfo(withT)); ui && ui.refresh(); setTimeout(save, 500);
       }
     };
   }
